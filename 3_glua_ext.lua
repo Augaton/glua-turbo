@@ -7,100 +7,53 @@ local NPC = R.NPC
 local PLAYER = R.Player
 local PHYS = R.PhysObj
 
-do
-	local THREAD = debug.getmetatable(coroutine.create(function() end))
-	local FUNC = debug.getmetatable(function() end)
+-- type and TypeID are calls to the engine, except on Lemni SRCDS and Rusty SRCDS where they are compiled Lua
+if not lemni then
+	local getmetatable = getmetatable
+	local typeNames, typeIDs = {}, {}
 
-	do
-		local typeMeta = {
-			[debug.getmetatable("")] = 'string',
-			[debug.getmetatable(0)] = 'number',
-			[debug.getmetatable(false)] = 'boolean',
-			[FUNC] = 'function',
-			[THREAD] = "thread",
-			[R.Vector] = 'Vector',
-			[R.Angle] = 'Angle',
-			[R.VMatrix] = 'VMatrix',
-			[PLAYER] = 'Player',
-			[ENTITY] = 'Entity',
-			[WEAPON] = 'Weapon',
-			[NPC] = 'NPC',
-			[R.Color] = 'table',
-			[PHYS] = 'PhysObj',
-			[R.Vehicle] = 'Vehicle',
-			[R.IMaterial] = 'IMaterial',
-			[R.CTakeDamageInfo] = 'CTakeDamageInfo',
-			[R.CEffectData] = 'CEffectData',
-			[R.CMoveData] = 'CMoveData',
-			[R.CUserCmd] = 'CUserCmd',
-			[R.ConVar] = 'ConVar'
-		}
-
-		if CLIENT then
-			typeMeta[R.Panel] = 'Panel'
-			typeMeta[R.CSEnt] = 'CSEnt'
-			typeMeta[R.IMesh] = 'IMesh'
-		end
-
-		oldType = oldType or type
-		local getmetatable = getmetatable
-		local __type = oldType
-
-		function type(object)
-			if object == nil then return 'nil' end
-			return typeMeta[getmetatable(object)] or __type(object)
-		end
+	local function register(meta, name, id)
+		-- Some of them only exist on the client, or if 1_meta.lua is there
+		if meta then typeNames[meta], typeIDs[meta] = name, id end
 	end
 
-	if jit.status() == true then
-		local TYPE_NIL = TYPE_NIL
-		local typeIDs = {
-			[debug.getmetatable("")] = TYPE_STRING,
-			[debug.getmetatable(0)] = TYPE_NUMBER,
-			[debug.getmetatable(false)] = TYPE_BOOL,
-			[FUNC] = TYPE_FUNCTION,
-			[THREAD] = TYPE_THREAD,
-			[R.Vector] = TYPE_VECTOR,
-			[R.Angle] = TYPE_ANGLE,
-			[R.VMatrix] = TYPE_MATRIX,
-			[PLAYER] = TYPE_ENTITY,
-			[ENTITY] = TYPE_ENTITY,
-			[WEAPON] = TYPE_ENTITY,
-			[NPC] = TYPE_ENTITY,
-			[R.Color] = TYPE_COLOR,
-			[PHYS] = TYPE_PHYSOBJ,
-			[R.Vehicle] = TYPE_ENTITY,
-			[R.IMaterial] = TYPE_MATERIAL,
-			[R.CTakeDamageInfo] = TYPE_DAMAGEINFO,
-			[R.CEffectData] = TYPE_EFFECTDATA,
-			[R.CMoveData] = TYPE_MOVEDATA,
-			[R.CUserCmd] = TYPE_USERCMD,
-			[R.ConVar] = TYPE_CONVAR
-		}
+	register(debug.getmetatable(""), 'string', TYPE_STRING)
+	register(debug.getmetatable(0), 'number', TYPE_NUMBER)
+	register(debug.getmetatable(false), 'boolean', TYPE_BOOL)
+	register(debug.getmetatable(function() end), 'function', TYPE_FUNCTION)
+	register(debug.getmetatable(coroutine.create(function() end)), 'thread', TYPE_THREAD)
+	register(R.Vector, 'Vector', TYPE_VECTOR)
+	register(R.Angle, 'Angle', TYPE_ANGLE)
+	register(R.VMatrix, 'VMatrix', TYPE_MATRIX)
+	register(PLAYER, 'Player', TYPE_ENTITY)
+	register(ENTITY, 'Entity', TYPE_ENTITY)
+	register(WEAPON, 'Weapon', TYPE_ENTITY)
+	register(NPC, 'NPC', TYPE_ENTITY)
+	register(R.Vehicle, 'Vehicle', TYPE_ENTITY)
+	register(R.CSEnt, 'CSEnt', TYPE_ENTITY)
+	register(R.Color, 'table', TYPE_TABLE) -- like the original: TYPE_COLOR is only for net.WriteType
+	register(PHYS, 'PhysObj', TYPE_PHYSOBJ)
+	register(R.IMaterial, 'IMaterial', TYPE_MATERIAL)
+	register(R.IMesh, 'IMesh', TYPE_IMESH)
+	register(R.Panel, 'Panel', TYPE_PANEL)
+	register(R.CTakeDamageInfo, 'CTakeDamageInfo', TYPE_DAMAGEINFO)
+	register(R.CEffectData, 'CEffectData', TYPE_EFFECTDATA)
+	register(R.CMoveData, 'CMoveData', TYPE_MOVEDATA)
+	register(R.CUserCmd, 'CUserCmd', TYPE_USERCMD)
+	register(R.ConVar, 'ConVar', TYPE_CONVAR)
 
-		if CLIENT then
-			typeIDs[R.Panel] = TYPE_PANEL
-			typeIDs[R.CSEnt] = TYPE_ENTITY
-			typeIDs[R.IMesh] = TYPE_IMESH
-		end
+	oldType = oldType or type
+	oldTypeID = oldTypeID or TypeID
+	local CType, CTypeID, TYPE_NIL = oldType, oldTypeID, TYPE_NIL
 
-		oldTypeID = oldTypeID or TypeID
-		local __oldType = oldTypeID
-		local getmetatable = getmetatable
+	function type(object)
+		if object == nil then return 'nil' end
+		return typeNames[getmetatable(object)] or CType(object)
+	end
 
-		function TypeID(object)
-			if object == nil then return TYPE_NIL end
-			return typeIDs[getmetatable(object)] or __oldType(object)
-		end
-	else
-		local TYPE_NIL = TYPE_NIL
-		oldTypeID = oldTypeID or TypeID
-		local __oldType = oldTypeID
-
-		function TypeID(object)
-			if object == nil then return TYPE_NIL end
-			return __oldType(object)
-		end
+	function TypeID(object)
+		if object == nil then return TYPE_NIL end
+		return typeIDs[getmetatable(object)] or CTypeID(object)
 	end
 end
 
@@ -241,180 +194,92 @@ do
 	end
 end
 
---- type
-local returnFalse = function() return false end
-local returnTrue = function() return true end
+-- Constant answers instead of calls to the engine, which Lemni SRCDS and Rusty SRCDS do not make
+if not lemni then
+	local function returnFalse() return false end
+	local function returnTrue() return true end
 
-ENTITY.IsPlayer = returnFalse
-ENTITY.IsWeapon = returnFalse
-ENTITY.IsNPC = returnFalse
-ENTITY.IsNextbot = returnFalse
-WEAPON.IsPlayer = returnFalse
-WEAPON.IsWeapon = returnTrue
-WEAPON.IsNPC = returnFalse
-WEAPON.IsNextbot = returnFalse
-NPC.IsPlayer = returnFalse
-NPC.IsWeapon = returnFalse
-NPC.IsNPC = returnTrue
-NPC.IsNextbot = returnFalse
-PLAYER.IsWeapon = returnFalse
-PLAYER.IsNPC = returnFalse
-PLAYER.IsNextbot = returnFalse
-PLAYER.IsPlayer = returnTrue
-PHYS.IsWeapon = returnFalse
-PHYS.IsNPC = returnFalse
-PHYS.IsNextbot = returnFalse
-PHYS.IsPlayer = returnFalse
+	local kinds = { IsPlayer = PLAYER, IsWeapon = WEAPON, IsNPC = NPC }
+	local metas = { ENTITY, WEAPON, NPC, PLAYER, PHYS }
 
-if (SERVER) then
-	local NEXTBOT = R.NextBot
-	NEXTBOT.IsPlayer = returnFalse
-	NEXTBOT.IsWeapon = returnFalse
-	NEXTBOT.IsNPC = returnFalse
-	NEXTBOT.IsNextbot = returnTrue
+	-- Only on the server: the client is not known to give its own metatable to a NextBot
+	if (SERVER and R.NextBot) then
+		kinds.IsNextBot = R.NextBot
+		metas[#metas + 1] = R.NextBot
+	end
+
+	for name, kind in pairs(kinds) do
+		for _, meta in ipairs(metas) do
+			meta[name] = meta == kind and returnTrue or returnFalse
+		end
+	end
 end
 
-do
-	local inext = ipairs({})
-	local EntityCache, EntityLen = nil, 0
-	local PlayerCache, PlayerLen = nil, 0
+-- The game already keeps the lists of its iterators up to date
 
-	-- alias player.GetCount but faster
-	function player.Count()
-		if PlayerCache == nil then
-			PlayerCache = player.GetAll()
-			PlayerLen = #PlayerCache
-		end
-
-		return PlayerLen
-	end
-
-	-- alias ents.GetCount but faster
-	function ents.Count()
-		if EntityCache == nil then
-			EntityCache = ents.GetAll()
-			EntityLen = #EntityCache
-		end
-
-		return EntityLen
-	end
-
-	function player.Iterator()
-		if PlayerCache == nil then
-			PlayerCache = player.GetAll()
-			PlayerLen = #PlayerCache
-		end
-
-		return inext, PlayerCache, 0
-	end
-
-	function ents.Iterator()
-		if EntityCache == nil then
-			EntityCache = ents.GetAll()
-			EntityLen = #EntityCache
-		end
-
-		return inext, EntityCache, 0
-	end
-
-	function player.All()
-		if PlayerCache == nil then
-			PlayerCache = player.GetAll()
-			PlayerLen = #PlayerCache
-		end
-
-		return PlayerLen, PlayerCache
-	end
-
-	function ents.All()
-		if EntityCache == nil then
-			EntityCache = ents.GetAll()
-			EntityLen = #EntityCache
-		end
-
-		return EntityLen, EntityCache
-	end
-
-	local function InvalidateEntityCache(ent)
-		if ent:IsPlayer() then PlayerCache, PlayerLen = nil, 0 end
-		EntityCache, EntityLen = nil, 0
-	end
-
-	hook.Remove( "OnEntityCreated", "player.Iterator" )
-	hook.Remove( "EntityRemoved", "player.Iterator" )
-
-	hook.Add( "OnEntityCreated", "ents.Iterator", InvalidateEntityCache )
-	hook.Add( "EntityRemoved", "ents.Iterator", InvalidateEntityCache )
-
-	-- example ::
-	-- for k, v in player.Iterator() do print(k, v) end
-
-	-- local playerLen, players = player.All()
-	-- for i = 1, playerLen do print(i, players[i]) end
+-- example ::
+-- local playerLen, players = player.All()
+-- for i = 1, playerLen do print(i, players[i]) end
+function player.All()
+	local _, players = player.Iterator()
+	return #players, players
 end
 
-do
-	local FrameNumber = FrameNumber
+function ents.All()
+	local _, entities = ents.Iterator()
+	return #entities, entities
+end
+
+-- alias player.GetCount but faster
+function player.Count()
+	return (player.All())
+end
+
+-- alias ents.GetCount but faster
+function ents.Count()
+	return (ents.All())
+end
+
+-- Adds a distance: ply:GetEyeTrace(distance), ply:GetEyeTraceNoCursor(distance)
+-- The base gamemode defines both functions, so they can only be replaced once it is loaded
+hook.Add("PostGamemodeLoaded", "glua_ext.GetEyeTrace", function()
 	local TraceLine = util.TraceLine
 
 	local VECTOR = R.Vector
 	local V_Add, V_Mul, V_Set = VECTOR.Add, VECTOR.Mul, VECTOR.Set
+	local GetAimVector, EyePos = PLAYER.GetAimVector, ENTITY.EyePos
+	local EyeAngles, Forward = ENTITY.EyeAngles, R.Angle.Forward
 
-	do
-		local LastPlayerTrace
-		local output = {}
-		-- Thanks @GoodOldBrick
-		local START_VECTOR, END_VECTOR, DIR_VECTOR = Vector(), Vector(), Vector()
-		local trace = { output = output, start = START_VECTOR, endpos = END_VECTOR, filter = NULL }
-		local GetAimVector, EyePos = PLAYER.GetAimVector, ENTITY.EyePos
+	-- Thanks @GoodOldBrick
+	-- Only the input is shared by the calls: a result must stay valid after the next trace
+	local START_VECTOR, END_VECTOR = Vector(), Vector()
+	local trace = { start = START_VECTOR, endpos = END_VECTOR }
 
-		function PLAYER:GetEyeTrace(distance)
-			if (CLIENT) then
-				local framenum = FrameNumber()
-				if (LastPlayerTrace == framenum) then return output end
-				LastPlayerTrace = framenum
-			end
+	local function eyeTrace(ply, direction, distance)
+		V_Set(START_VECTOR, EyePos(ply))
+		V_Set(END_VECTOR, direction)
+		V_Mul(END_VECTOR, distance or 32768)
+		V_Add(END_VECTOR, START_VECTOR)
 
-			V_Set(START_VECTOR, EyePos(self))
-			V_Set(END_VECTOR, START_VECTOR)
-			V_Set(DIR_VECTOR, GetAimVector(self))
-			V_Mul(DIR_VECTOR, distance or 32768)
-			V_Add(END_VECTOR, DIR_VECTOR)
-
-			trace.filter = self
-			TraceLine(trace)
-			return output
-		end
+		trace.filter = ply
+		return TraceLine(trace)
 	end
 
-	do
-		local LastPlayerAimTrace
-		local output = {}
-		local START_VECTOR, END_VECTOR, DIR_VECTOR = Vector(), Vector(), Vector()
-		local trace = { output = output, start = START_VECTOR, endpos = END_VECTOR, filter = NULL }
-		local EyeAngles, Forward, EyePos = ENTITY.EyeAngles, R.Angle.Forward, ENTITY.EyePos
+	-- On the client, the originals keep their result for the whole frame
+	local GetEyeTrace, GetEyeTraceNoCursor = PLAYER.GetEyeTrace, PLAYER.GetEyeTraceNoCursor
 
-		function PLAYER:GetEyeTraceNoCursor(distance)
-			if (CLIENT) then
-				local framenum = FrameNumber()
-				if (LastPlayerAimTrace == framenum) then return output end
-				LastPlayerAimTrace = framenum
-			end
-
-			V_Set(START_VECTOR, EyePos(self))
-			V_Set(END_VECTOR, START_VECTOR)
-			V_Set(DIR_VECTOR, Forward(EyeAngles(self)))
-			V_Mul(DIR_VECTOR, distance or 32768)
-			V_Add(END_VECTOR, DIR_VECTOR)
-
-			trace.filter = self
-			TraceLine(trace)
-			return output
-		end
+	function PLAYER:GetEyeTrace(distance)
+		if (CLIENT and not distance) then return GetEyeTrace(self) end
+		return eyeTrace(self, GetAimVector(self), distance)
 	end
-end
 
-MAX_PLAYER_BITS = math.ceil( math.log( 1 + game.MaxPlayers() ) / math.log( 2 ) )
+	function PLAYER:GetEyeTraceNoCursor(distance)
+		if (CLIENT and not distance) then return GetEyeTraceNoCursor(self) end
+		return eyeTrace(self, Forward(EyeAngles(self)), distance)
+	end
+end)
+
+MAX_PLAYER_BITS = MAX_PLAYER_BITS or math.ceil( math.log( 1 + game.MaxPlayers() ) / math.log( 2 ) )
 
 do
 	local cachergb = {}
@@ -438,12 +303,14 @@ do
 		return ( cachehex[color.r] or "ff" ) .. (cachehex[color.g] or "ff" ) .. ( cachehex[color.b] or "ff" ) .. ( cachehex[color.a] or "ff" )
 	end
 
-	local sub = string.sub
+	local sub, lower = string.sub, string.lower
 	util.HexToRGB = function(hex)
+		hex = lower(hex)
 		return cachergb[sub(hex,1,2)], cachergb[sub(hex,3,4)], cachergb[sub(hex,5,6)]
 	end
 
 	util.HexToRGBA = function(hex)
+		hex = lower(hex)
 		return cachergb[sub(hex,1,2)], cachergb[sub(hex,3,4)], cachergb[sub(hex,5,6)], cachergb[sub(hex,7,8)]
 	end
 

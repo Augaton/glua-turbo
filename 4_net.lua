@@ -1,139 +1,105 @@
-net.WriteVars = {
-	[TYPE_STRING] = net.WriteString, [TYPE_NUMBER] = net.WriteDouble, [TYPE_TABLE] = net.WriteTable,
-	[TYPE_BOOL] = net.WriteBool, [TYPE_ENTITY] = net.WriteEntity, [TYPE_VECTOR] = net.WriteVector,
-	[TYPE_ANGLE] = net.WriteAngle, [TYPE_MATRIX] = net.WriteMatrix, [TYPE_COLOR] = net.WriteColor,
-	[TYPE_NIL] = function() return nil end
-}
-
-net.ReadVars = {
-	[TYPE_STRING] = net.ReadString, [TYPE_NUMBER] = net.ReadDouble, [TYPE_TABLE] = net.ReadTable,
-	[TYPE_BOOL] = net.ReadBool, [TYPE_ENTITY] = net.ReadEntity, [TYPE_VECTOR] = net.ReadVector,
-	[TYPE_ANGLE] = net.ReadAngle, [TYPE_MATRIX] = net.ReadMatrix, [TYPE_COLOR] = net.ReadColor,
-	[TYPE_NIL] = net.WriteVars[TYPE_NIL]
-}
-
-do
-	local IsColor = IsColor
-	local typeid = 0
+-- Lemni SRCDS and Rusty SRCDS are as fast with the original functions
+if not lemni then
+	local IsColor, TypeID, type, error = IsColor, TypeID, type, error
 	local TYPE_COLOR = TYPE_COLOR or 255
-	local writeVars = net.WriteVars
-	local WriteUInt = net.WriteUInt
+	local WriteUInt, ReadUInt = net.WriteUInt, net.ReadUInt
+
+	-- Same format as the original functions, without their wrappers.
+	-- net.WriteVars and net.ReadVars are left alone, as addons may add their own types to them.
+	local writers = {
+		[TYPE_STRING] = net.WriteString, [TYPE_NUMBER] = net.WriteDouble, [TYPE_TABLE] = net.WriteTable,
+		[TYPE_BOOL] = net.WriteBool, [TYPE_ENTITY] = net.WriteEntity, [TYPE_VECTOR] = net.WriteVector,
+		[TYPE_ANGLE] = net.WriteAngle, [TYPE_MATRIX] = net.WriteMatrix, [TYPE_COLOR] = net.WriteColor,
+		[TYPE_NIL] = function() end
+	}
+
+	local readers = {
+		[TYPE_STRING] = net.ReadString, [TYPE_NUMBER] = net.ReadDouble, [TYPE_TABLE] = net.ReadTable,
+		[TYPE_BOOL] = net.ReadBool, [TYPE_ENTITY] = net.ReadEntity, [TYPE_VECTOR] = net.ReadVector,
+		[TYPE_ANGLE] = net.ReadAngle, [TYPE_MATRIX] = net.ReadMatrix, [TYPE_COLOR] = net.ReadColor,
+		[TYPE_NIL] = function() end
+	}
 
 	function net.WriteType(value)
-		typeid = IsColor(value) and TYPE_COLOR or TypeID(value)
-		WriteUInt(typeid, 8)
-		local func = writeVars[typeid]
-		if func then return func(value) end
-		error( "net.WriteType: Couldn't write " .. type( value ) .. " (type " .. typeid .. ")" )
-	end
-end
+		local typeid = IsColor(value) and TYPE_COLOR or TypeID(value)
 
-do
-	local readVars = net.ReadVars
-	local ReadUInt = net.ReadUInt
+		local write = writers[typeid]
+		if write then
+			WriteUInt(typeid, 8)
+			return write(value)
+		end
+
+		local custom = net.WriteVars[typeid]
+		if custom then return custom(typeid, value) end
+
+		error("net.WriteType: Couldn't write " .. type(value) .. " (type " .. typeid .. ")")
+	end
 
 	function net.ReadType(typeid)
 		typeid = typeid or ReadUInt(8)
-		if typeid == TYPE_NIL then return nil end
-		local func = readVars[typeid]
-		if func then return func() end
-		error( "net.ReadType: Couldn't read type " .. typeid )
+
+		local read = readers[typeid] or net.ReadVars[typeid]
+		if read then return read() end
+
+		error("net.ReadType: Couldn't read type " .. typeid)
 	end
 end
 
 -- SteamID64
 do
 	-- Benchmark results (100,000 iterations in Garry's Mod LuaJIT 2.0.4):
-	-- | Method         | Time (ms) | Data Size | Speedup |
-	-- |----------------|-----------|-----------|---------|
-	-- | `WriteString`  | 520       | 19 bytes  | 1x      |
-	-- | `WriteUInt x2` | 120       | 5 bytes   | 3.75x   |
+	-- | Method         | Time (ms) | Data Size |
+	-- |----------------|-----------|-----------|
+	-- | `WriteString`  | 520       | 18 bytes  |
+	-- | `WriteUInt x2` | 120       | 41 bits   |
 
+	-- Numbers are only exact up to 2^53, so the 17 digits are sent as 5 + 12
 	local mask = 0x100000000
 
 	function net.WriteSteamID64(steamid64)
-		local prefix = tonumber(string.sub(steamid64, 1, 5))
-		local unique_part = tonumber(string.sub(steamid64, 6))
-
-		local high = unique_part % mask
-		local low = math.floor(unique_part / mask)
-
-		net.WriteUInt(high, 32)
-
-		if prefix == 76561 then
-			net.WriteBool(false)
-			net.WriteUInt(low, 8)
-		else
-			net.WriteBool(true)
-			net.WriteUInt(low, 10) -- 0x0170000000000000
-			net.WriteUInt(prefix, 17)
+		local prefix, part = string.match(steamid64 or "", "^(%d%d%d%d%d)(%d%d%d%d%d%d%d%d%d%d%d%d)$")
+		if not prefix then
+			error("net.WriteSteamID64: not a SteamID64: " .. tostring(steamid64), 2)
 		end
+
+		prefix, part = tonumber(prefix), tonumber(part)
+		local is_special = prefix ~= 76561
+
+		net.WriteUInt(part % mask, 32)
+		net.WriteBool(is_special)
+		net.WriteUInt(math.floor(part / mask), is_special and 10 or 8)
+		if is_special then net.WriteUInt(prefix, 17) end
 	end
 
 	function net.ReadSteamID64()
-		local high = net.ReadUInt(32)
+		local low = net.ReadUInt(32)
 		local is_special = net.ReadBool()
-		local low = net.ReadUInt(is_special and 10 or 8)
-		local part = tostring(low * mask + high)
+		local high = net.ReadUInt(is_special and 10 or 8)
+		local prefix = is_special and net.ReadUInt(17) or 76561
 
-		if is_special then
-			local prefix = net.ReadUInt(17)
-			return tostring(prefix) .. part
-		end
-
-		return "76561" .. part
+		return string.format("%05d%012.0f", prefix, high * mask + low)
 	end
 end
 
--- Credits: https://t.me/GoodOldBrick
-if not net.__proxy then
-	net.__proxy = true
+-- The original looks up the name of the message and lowers it for every message received.
+-- An identifier keeps its name until the map changes, so this only has to be done once.
+do
+	local ReadHeader, NetworkIDToString, lower = net.ReadHeader, util.NetworkIDToString, string.lower
+	local names = {}
 
-    local receivers_proxy = {}
-    local receivers = {}
-    local EMPTY = function() end
-    for index = 1, 4096 do receivers[index] = EMPTY end
-    local util_NetworkStringToID = util.NetworkStringToID
-    local isstring = isstring
-    local isfunction = isfunction
+	function net.Incoming(length, client)
+		local id = ReadHeader()
+		local name = names[id]
 
-    do
-		local function __newindex(self, key, value)
-			if not isstring(key) then return end
-			local index = util_NetworkStringToID(key)
-			if index == 0 then return end
-
-			if isfunction(value) then
-				receivers[index] = value
-			else
-				receivers[index] = EMPTY
-			end
+		if not name then
+			name = NetworkIDToString(id)
+			if not name then return end
+			name = lower(name)
+			names[id] = name
 		end
 
-		local function __index(self, key)
-			if not isstring(key) then return nil end
-			local index = util_NetworkStringToID(key)
-			if index == 0 then return nil end
-			local receiver = receivers[index]
-			if receiver == EMPTY then return nil end
-			return receiver
-		end
-
-        setmetatable(receivers_proxy, {__newindex = __newindex, __index = __index})
-    end
-
-    for key, receiver in pairs(net.Receivers) do
-        if not isstring(key) or not isfunction(receiver) then continue end
-        local index = util_NetworkStringToID(key)
-        receivers[index] = receiver
-    end
-
-    local net_ReadHeader = net.ReadHeader
-	net.Incoming = function(length, client)
-        local index = net_ReadHeader()
-        if index < 1 or index > 4096 then return end
-        receivers[index](length - 16, client)
+		local receiver = net.Receivers[name]
+		-- The length includes the 16 bits of the identifier
+		if receiver then receiver(length - 16, client) end
 	end
-	net.Receive = function(name, callback) receivers_proxy[name] = callback end
-	net.Receivers = receivers_proxy
 end

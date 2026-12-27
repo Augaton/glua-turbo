@@ -1,9 +1,9 @@
 -- Based on Xelaq/print-super-hooks-8-arguments, commit 30978083bc2eab985c805b50f4d1959a0721b286
--- Local changes: exact varargs, cached lists, first-callback fast path, safe mutation, HasHook/Exists/GetHook.
+-- Local changes: exact varargs, cached lists, first-callback fast path, safe mutation, HasHook/Exists/GetHook,
+-- GetTable without a copy.
 local select = select
 local gmod = gmod
 local floor = math.floor
-local clamp = math.Clamp
 local file = file
 local timer = timer
 local pairs = pairs
@@ -82,6 +82,7 @@ Version = "2.1.1"
 local events = {}
 local normal_lists = {}
 local active_events = {}
+local registered = {} -- event -> name -> function, for GetTable
 local object_hooks = {}
 local dispatchers
 
@@ -120,24 +121,15 @@ local function new_event(name)
 	}}
 	events[name] = event
 	normal_lists[name] = event[0][1]
+	registered[name] = {}
 	event[0][1].lists = event[0]
 	return event
 end
 
+-- Like the original, this is not a copy, as some code calls it every tick.
+-- Do not change it: the hooks are called from the lists.
 function GetTable()
-	local new_table = {}
-	for event_name, event in pairs(events) do
-		local hooks = {}
-		for i = 1, 3 do
-			local list = event[0][i]
-			for j = 1, list[0 --[[length]]] do
-				local node = list.nodes[j]
-				hooks[node.name] = node.real_func
-			end
-		end
-		new_table[event_name] = hooks
-	end
-	return new_table
+	return registered
 end
 
 local function remove_hook(event_name, name)
@@ -167,6 +159,7 @@ local function remove_hook(event_name, name)
 		lists[4 --[[post count]]] = lists[4 --[[post count]]] - 1
 	end
 	event[name] = nil
+	registered[event_name][name] = nil
 	active_events[event_name] = lists[1][0] > 0 or lists[4] > 0 or nil
 	normal_lists[event_name] = active_events[event_name] and lists[1] or nil
 	removed.real_func = nil
@@ -261,6 +254,7 @@ function Add(event_name, name, func, priority)
 		if current.priority == priority then
 			lists[list_index][current.index] = func
 			current.real_func = real_func
+			registered[event_name][name] = real_func
 			return
 		end
 		remove_hook(event_name, name)
@@ -304,6 +298,7 @@ function Add(event_name, name, func, priority)
 	hook_list[index] = func
 	hook_list[0 --[[length]]] = length + 1
 	event[name] = node
+	registered[event_name][name] = real_func
 	active_events[event_name] = true
 	normal_lists[event_name] = lists[1]
 	if object_hook then
@@ -622,6 +617,30 @@ function Debug(event_name)
 	print("-------END-------")
 end
 
+-- The hooks of each event by priority, like ULib. Profilers need it to replace a function with the same priority.
+-- PRE_HOOK, PRE_HOOK_RETURN, POST_HOOK_RETURN and POST_HOOK are keys of their own: they have no equivalent
+-- in ULib, and the last two receive the returned values first.
+function GetULibTable()
+	local new_events = {}
+
+	for event_name, event in pairs(events) do
+		local hooks = {[-2] = {}, [-1] = {}, [0] = {}, [1] = {}, [2] = {}}
+		for i = 1, 3 do
+			local list = event[0][i]
+			for j = 1, list[0 --[[length]]] do
+				local node = list.nodes[j]
+				local priority = node.priority
+				if priority == NORMAL_HOOK then priority = 0 end
+				if not hooks[priority] then hooks[priority] = {} end
+				hooks[priority][node.name] = node.real_func
+			end
+		end
+		new_events[event_name] = hooks
+	end
+
+	return new_events
+end
+
 do -- ulx and dlib
 	-- ulx/ulib support
 	if file.Exists("ulib/shared/hook.lua", "LUA") then
@@ -635,29 +654,6 @@ do -- ulx and dlib
 				return
 			end
 			return old_include(f)
-		end
-
-		-- this could make an issue with addons that retrieve all hooks and call them, as POST_HOOK(_RETURN)
-		-- will be called randomly and their first argument won't be the "returned values" table
-		function GetULibTable()
-			local new_events = {}
-
-			for event_name, event in pairs(events) do
-				local hooks = {[-2] = {}, [-1] = {}, [0] = {}, [1] = {}, [2] = {}}
-				for i = 1, 3 do
-					local list = event[0][i]
-					for j = 1, list[0 --[[length]]] do
-						local node = list.nodes[j]
-						local priority = node.priority
-						priority = isnumber(priority) and priority or priority[1]
-						priority = clamp(priority, -2, 2) -- just to make sure it's in the range
-						hooks[priority][node.name] = node.real_func
-					end
-				end
-				new_events[event_name] = hooks
-			end
-
-			return new_events
 		end
 	end
 

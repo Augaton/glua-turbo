@@ -2,7 +2,7 @@ local addonName = 'Random Patches'
 local NULL = NULL
 
 local math_random = math.random
-local next, pairs, rawset, istable, ipairs = next, pairs, rawset, istable, ipairs
+local next, istable = next, istable
 
 do
 	local mmin, mmax = math.min, math.max
@@ -11,51 +11,31 @@ do
 	end
 end
 
-do
-	local length, index = 0, 1
-
-	function table.Shuffle(tbl)
-		length = #tbl
-		for i = length, 1, -1 do
-			index = math_random(1, length)
-			tbl[i], tbl[index] = tbl[index], tbl[i]
-		end
-		return tbl
+function table.Shuffle(tbl)
+	for i = #tbl, 2, -1 do
+		-- Picking among all the elements each time would make some orders more likely
+		local j = math_random(1, i)
+		tbl[i], tbl[j] = tbl[j], tbl[i]
 	end
-
-	local keys = setmetatable({}, { __mode = "v" })
-
-	function table.Random( tbl, issequential )
-		if issequential then
-			length = #tbl
-			if length == 0 then return end
-
-			index = 1
-			if length > 1 then index = math_random(1, length) end
-		else
-			if next(tbl) == nil then return end
-			length, index = 0, 1
-
-			for key in pairs(tbl) do
-				length = length + 1
-				keys[length] = key
-			end
-
-			if length == 1 then
-				index = keys[1]
-			else
-				index = keys[math_random(1, length)]
-			end
-		end
-
-		return tbl[index], index
-	end
+	return tbl
 end
 
 function table.Random( tbl, issequential )
-	local keys = issequential and tbl or table.GetKeys( tbl )
-	local rand = keys[ math_random( 1, #keys ) ]
-	return tbl[ rand ], rand
+	if issequential then
+		local length = #tbl
+		if length == 0 then return end
+
+		local index = math_random(1, length)
+		return tbl[index], index
+	end
+
+	local count = 0
+	for _ in next, tbl do count = count + 1 end
+	if count == 0 then return end
+
+	local key
+	for _ = 1, math_random(1, count) do key = next(tbl, key) end
+	return tbl[key], key
 end
 
 if SERVER then
@@ -148,16 +128,20 @@ if SERVER then
 		-- Fixes for prop_vehicle_prisoner_pod, worldspawn (and other not Valid but not NULL entities) damage taking (bullets only)
 		-- Explosive damage only works if is located in front of prop_vehicle_prisoner_pod (wtf?)
 		hook.Add( 'EntityTakeDamage', addonName .. ' - PrisonerFix', function( ent, dmg )
-			if !ent or !ent:IsValid() or ent:IsNPC() then return end
+			if not ent or not ent:IsValid() or ent:IsNPC() then return end
 			if CEntityGetClass(ent) ~= podName or ent.AcceptDamageForce then return end
 
 			ent:TakePhysicsDamage( dmg )
 		end )
 
 		hook.Add( 'OnEntityCreated', addonName .. ' - Pod Fix', function( veh )
-			if (CEntityGetClass(veh) == podName) then
-				CEntityAddEFlags(veh, EFL_NO_THINK_FUNCTION )
-			end
+			if (CEntityGetClass(veh) ~= podName) then return end
+			-- Spawn() starts the thinking again: wait until it is done
+			timer.Simple(0, function()
+				if veh:IsValid() and not IsValid(veh:GetDriver()) then
+					CEntityAddEFlags(veh, EFL_NO_THINK_FUNCTION )
+				end
+			end)
 		end )
 
 		hook.Add( 'PlayerEnteredVehicle', addonName .. ' - Pod Fix', function( _, veh )
@@ -167,12 +151,13 @@ if SERVER then
 		end )
 
 		hook.Add( 'PlayerLeaveVehicle', addonName .. ' - Pod Fix', function( _, veh )
-			if CEntityGetClass(veh) != podName then return end
+			if CEntityGetClass(veh) ~= podName then return end
 			hook.Add('Think', veh, function( self )
+				-- The pod has to think until the end of the exit animation
+				if CEntityGetInternalVariable(self, "m_bExitAnimOn" ) then return end
 				hook.Remove( "Think", self )
 
 				if CEntityGetInternalVariable(self, "m_bEnterAnimOn" ) then return end
-				if CEntityGetInternalVariable(self, "m_bExitAnimOn" ) then return end
 				CEntityAddEFlags(self, EFL_NO_THINK_FUNCTION )
 			end)
 		end )
@@ -180,28 +165,41 @@ if SERVER then
 
 	-- Fix for https://github.com/Facepunch/garrysmod-issues/issues/2447
 	-- https://github.com/SuperiorServers/dash/blob/master/lua/dash/extensions/player.lua#L44-L57
-	do
-		local CEntitySetPos = ENTITY.SetPos
-		local positions = {}
+	-- The engine moves the player on a copy of its position and writes it back afterwards: a SetPos
+	-- made in between, by a hook of the movement, is lost. Do it again at the end of the movement.
+	-- Lemni SRCDS and Rusty SRCDS already take care of it.
+	if not lemni then
+		local CEntitySetPos, TickCount = ENTITY.SetPos, engine.TickCount
+		local positions, ticks = {}, {}
 
 		FindMetaTable('Player').SetPos = function(ply, pos)
-			if isvector(pos) then
-				positions[ply] = pos
-			end
+			CEntitySetPos(ply, pos)
+			positions[ply], ticks[ply] = Vector(pos), TickCount()
 		end
 
-		hook.Add('FinishMove', addonName .. ' - SetPos Fix', function(ply)
+		-- An older one was not made during this movement, and the player may have moved since
+		local function takePosition(ply)
 			local pos = positions[ply]
 			if not pos then return end
 
-			CEntitySetPos(ply, pos)
-			positions[ply] = nil
+			local isRecent = ticks[ply] == TickCount()
+			positions[ply], ticks[ply] = nil, nil
+			return isRecent and pos or nil
+		end
 
-			return true
+		hook.Add('FinishMove', addonName .. ' - SetPos Fix', function(ply, mv)
+			local pos = takePosition(ply)
+			if pos then mv:SetOrigin(pos) end
+		end)
+
+		-- For a SetPos made by another hook of FinishMove, after the one above
+		hook.Add('PlayerPostThink', addonName .. ' - SetPos Fix', function(ply)
+			local pos = takePosition(ply)
+			if pos then CEntitySetPos(ply, pos) end
 		end)
 
 		hook.Add("PlayerDisconnected", addonName .. ' - SetPos Fix', function(ply)
-			positions[ply] = nil
+			positions[ply], ticks[ply] = nil, nil
 		end)
 	end
 end
@@ -209,13 +207,17 @@ end
 -- Trying to start a new lag compensation session while one is already active!
 do
 	local playerMeta = FindMetaTable("Player")
+	local TickCount = engine.TickCount
 	CPlayerLagC = CPlayerLagC or playerMeta.LagCompensation
 	function playerMeta:LagCompensation(bool)
-		if (bool and self.isLagCompensation) then
+		-- A session never outlives its tick: if an error skipped the end of the last one, the player
+		-- must not stay without lag compensation until they leave
+		local tick = TickCount()
+		if (bool and self.lagCompensationTick == tick) then
 			return
 		end
 
-		self.isLagCompensation = bool
+		self.lagCompensationTick = bool and tick or nil
 		CPlayerLagC(self, bool)
 	end
 end
@@ -227,17 +229,14 @@ if (CLIENT) then
 		local cleanUp = game.oldCleanUpMap
 		local ents = {"env_fire", "entityflame", "_firesmoke"}
 
-		function game.CleanUpMap(dontSendToClients, extraFilters)
+		function game.CleanUpMap(dontSendToClients, extraFilters, ...)
+			local filters = {}
 			if (istable(extraFilters)) then
-				local len = #extraFilters
-				rawset(extraFilters, len + 1, "env_fire")
-				rawset(extraFilters, len + 2, "entityflame")
-				rawset(extraFilters, len + 3, "_firesmoke")
-			else
-				return cleanUp(dontSendToClients, ents)
+				for i = 1, #extraFilters do filters[i] = extraFilters[i] end
 			end
+			for i = 1, #ents do filters[#filters + 1] = ents[i] end
 
-			return cleanUp(dontSendToClients, extraFilters)
+			return cleanUp(dontSendToClients, filters, ...)
 		end
 	end
 
@@ -260,7 +259,7 @@ if (CLIENT) then
 				return
 			end
 
-			camStack = math.max(0, camStack - 1)
+			camStack = camStack - 1
 			endOrtho()
 		end
 	end
@@ -271,45 +270,32 @@ if (CLIENT) then
 		local localPlayer = LocalPlayer
 
 		function LocalPlayer()
-			ply = localPlayer()
+			if ply then return ply end
 
-			if ply and ply:IsValid() then
-				_G.LocalPlayer = function() return ply end
-			end
-
-			return ply
+			local current = localPlayer()
+			if current and current:IsValid() then ply = current end
+			return current
 		end
 	end
 
-	-- wtf: https://github.com/Facepunch/garrysmod/blob/master/garrysmod/lua/includes/extensions/client/render.lua#L111C2-L111C2
-	local camStart = cam.Start
-
+	-- The original creates a table for each call
 	do
-		local data = { type = '2D' }
-		function cam.Start2D() return camStart(data) end
-	end
-
-	do
+		local camStart = cam.Start
 		local tab = { type = '3D' }
 
 		function cam.Start3D( pos, ang, fov, x, y, w, h, znear, zfar )
-			tab.origin = pos
-			tab.angles = ang
+			local hasView = x ~= nil and y ~= nil and w ~= nil and h ~= nil
+			local hasDepth = znear ~= nil and zfar ~= nil
 
-			if ( fov != nil ) then tab.fov = fov end
-
-			if ( x != nil && y != nil && w != nil && h != nil ) then
-				tab.x = x
-				tab.y = y
-				tab.w = w
-				tab.h = h
-				tab.aspect = ( w / h )
-			end
-
-			if (znear != nil && zfar != nil) then
-				tab.znear = znear
-				tab.zfar = zfar
-			end
+			-- Every field is set, or the values of an earlier call would be used again
+			tab.origin, tab.angles, tab.fov = pos, ang, fov
+			tab.x = hasView and x or nil
+			tab.y = hasView and y or nil
+			tab.w = hasView and w or nil
+			tab.h = hasView and h or nil
+			tab.aspect = hasView and w / h or nil
+			tab.znear = hasDepth and znear or nil
+			tab.zfar = hasDepth and zfar or nil
 
 			return camStart(tab)
 		end
@@ -323,33 +309,25 @@ do
 	function game.IsDedicated() return isDedicated end
 end
 
--- SortedPairs:
-	-- sum = 0.168
-	-- avg = 0.00168
-	-- median = 0.0010000000000012
--- SortedPairs new:
-	-- sum = 0.082000000000001
-	-- avg = 0.00082000000000001
-	-- median = 0.00099999999999945
+-- The original sorts with a Lua function, which is called for each comparison
 do
-	local pairs_aux = pairs({})
-	local index, keys = 0, {}
 	local sort = table.sort
-	local function fn1(a, b) return a > b end
-	local function fn2(a, b) return a < b end
+
 	function SortedPairs(tbl, desc)
-		keys, index = {}, 0
-
-		for k in pairs_aux, tbl do
-			index = index + 1
-			keys[index] = k
+		local keys, count = {}, 0
+		for key in next, tbl do
+			count = count + 1
+			keys[count] = key
 		end
+		sort(keys)
 
-		sort(keys, desc and fn1 or fn2)
-		return pairs_aux, tbl
+		local i, step = 0, 1
+		if desc then i, step = count + 1, -1 end
+
+		return function()
+			i = i + step
+			local key = keys[i]
+			if key ~= nil then return key, tbl[key] end
+		end
 	end
 end
-
-function widgets.PlayerTick() end
-hook.Remove( "PlayerTick", "TickWidgets" )
-hook.Remove( "PostDrawEffects", "RenderWidgets" )

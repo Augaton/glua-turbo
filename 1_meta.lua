@@ -1,208 +1,116 @@
+-- Lemni SRCDS and Rusty SRCDS already do all of this natively. A second cache of the
+-- entity tables would only be one more thing that can get out of date.
+if lemni then return end
+
 do
 	local getmetatable = getmetatable
 
-	do
-		local meta = debug.getmetatable("")
-		function isstring(val) return val and getmetatable(val) == meta end
-	end
-
-	do
-		local _type = 0
-		local meta = debug.getmetatable(_type)
+	-- Basic types have no metatable by default. Giving them one lets getmetatable tell them
+	-- apart, and unlike the original functions it does not leave the code compiled by LuaJIT.
+	local function basicMeta(value, name)
+		local meta = debug.getmetatable(value)
 		if not meta then
-			meta = { MetaName = "number", MetaID = TypeID(_type) }
-			debug.setmetatable(_type, meta)
+			meta = { MetaName = name, MetaID = TypeID(value) }
+			debug.setmetatable(value, meta)
 		end
-		function isnumber(val) return val and getmetatable(val) == meta end
+		return meta
 	end
 
-	do
-		local _type = function() end
-		local meta = debug.getmetatable(_type)
-		if not meta then
-			meta = { MetaName = "function", MetaID = TypeID(_type) }
-			debug.setmetatable(_type, meta)
-		end
-		function isfunction(val) return val and getmetatable(val) == meta end
-	end
+	local STRING = basicMeta("", "string")
+	local NUMBER = basicMeta(0, "number")
+	local FUNCTION = basicMeta(function() end, "function")
+	local BOOLEAN = basicMeta(true, "boolean")
+	local THREAD = basicMeta(coroutine.create(function() end), "thread")
 
-	do
-		local _type = true
-		local meta = debug.getmetatable(_type)
-		if not meta then
-			meta = { MetaName = "boolean", MetaID = TypeID(_type) }
-			debug.setmetatable(_type, meta)
-		end
-		function isbool(val) return val and getmetatable(val) == meta end
-	end
+	function isstring(val) return getmetatable(val) == STRING end
+	function isnumber(val) return getmetatable(val) == NUMBER end
+	function isfunction(val) return getmetatable(val) == FUNCTION end
+	function isbool(val) return getmetatable(val) == BOOLEAN end
+	function iscoroutine(val) return getmetatable(val) == THREAD end
 
-	do
-		local _type = coroutine.create(function() end)
-		local meta = debug.getmetatable(_type)
-		if not meta then
-			meta = { MetaName = "thread", MetaID = TypeID(_type) }
-			debug.setmetatable(_type, meta)
-		end
-		function iscoroutine(val) return val and getmetatable(val) == meta end
-	end
-
-	for k, v in pairs({
-		["Vector"] = "vector", ["Angle"] = "angle",
-		["VMatrix"] = "matrix", ["Panel"] = "panel"
+	for name, global in pairs({
+		Vector = "isvector", Angle = "isangle", VMatrix = "ismatrix", Panel = "ispanel"
 	}) do
-		local meta = FindMetaTable(k)
-		_G["is" .. v] = function(val) return val and getmetatable(val) == meta end
+		local meta = FindMetaTable(name)
+		-- There are no panels on the server: nil would match every table without a metatable
+		if meta then
+			_G[global] = function(val) return getmetatable(val) == meta end
+		end
 	end
 end
 
 do
-	-- Unique meta-tables for each
-	setmetatable(FindMetaTable("Weapon"), {__index = FindMetaTable("Entity")})
-	setmetatable(FindMetaTable("NPC"), {__index = FindMetaTable("Entity")})
-	setmetatable(FindMetaTable("Vehicle"), {__index = FindMetaTable("Entity")})
+	local ENT, PLY = FindMetaTable("Entity"), FindMetaTable("Player")
+	local WEP, VEH = FindMetaTable("Weapon"), FindMetaTable("Vehicle")
 
+	for _, meta in ipairs({ WEP, VEH, FindMetaTable("NPC") }) do
+		setmetatable(meta, { __index = ENT })
+	end
+
+	-- Entity.GetPos(ent) and Player.Nick(ply), while Entity(1) and Player(1) still work
 	-- Credits: https://github.com/swampservers/contrib/blob/master/lua/swamp/sh_meta.lua
 	if isfunction(Entity) then
 		local EntityFunction = Entity
-		Entity = FindMetaTable("Entity")
-
-		setmetatable(Entity, { __call = function(_, x) return EntityFunction(x) end })
+		Entity = setmetatable(ENT, { __call = function(_, x) return EntityFunction(x) end })
 	end
 
 	if isfunction(Player) then
 		local PlayerFunction = Player
-		Player = FindMetaTable("Player")
-
-		setmetatable(Player, { __call = function(_, x) return PlayerFunction(x) end })
+		Player = setmetatable(PLY, { __call = function(_, x) return PlayerFunction(x) end })
 	end
 
-	local ENT = Entity
+	-- Entity.GetTable is a call to the engine: only make it once per entity
+	CEntityGetTable = CEntityGetTable or ENT.GetTable
+	CEntitySetTable = CEntitySetTable or ENT.SetTable
+	local CGetTable, CSetTable, rawset = CEntityGetTable, CEntitySetTable, rawset
 
-	do
-		-- caches the Entity.GetTable so stuff is super fast
-		CEntityGetTable = CEntityGetTable or ENT.GetTable
-		local cgettable, rawset = CEntityGetTable, rawset
+	EntityTable = setmetatable({}, {
+		__mode = "k",
+		__index = function(self, ent)
+			local tab = CGetTable(ent)
+			rawset(self, ent, tab)
+			return tab
+		end
+	})
 
-		-- __mode = "kv",
-		EntityTable = setmetatable({}, {
-			__mode = "k",
-			__index = function(self, ent)
-				local tab = cgettable(ent)
-				-- extension: perhaps initialize default values in the entity table here?
-				rawset(self, ent, tab)
+	local EntityTable, simple = EntityTable, timer.Simple
 
-				return tab
-			end
-		})
-	end
-
-	local GetTable, simple = EntityTable, timer.Simple
-
-	-- Apparently entities cant be weak keys
+	-- Weak keys are not enough, as most entity tables refer to their own entity
 	hook.Add("EntityRemoved", "CleanupEntityTableCache", function(ent)
-		simple(0, function() GetTable[ent] = nil end)
+		simple(0, function() EntityTable[ent] = nil end)
 	end)
 
-	function ENT:GetTable() return GetTable[self] end
+	function ENT:GetTable() return EntityTable[self] end
 
-	do
-		local rawequal = rawequal
-		function ENT.__eq(a, b) return rawequal(a, b) end
-	end
-
-	local dt = {}
-
-	do
-		local PLY = Player
-		function PLY:__index(key)
-			local val = PLY[key]
-			if val ~= nil then return val end
-			val = ENT[key]
-			if val ~= nil then return val end
-			return (GetTable[self] or dt)[key]
-		end
+	function ENT:SetTable(tab)
+		CSetTable(self, tab)
+		EntityTable[self] = nil
 	end
 
 	local GetOwner = ENT.GetOwner
-	local ownerkey = "Owner"
+	local empty = {}
 
-	function ENT:__index(key)
-		if (key == ownerkey) then return GetOwner(self) end
-		local val = ENT[key]
+	function PLY:__index(key)
+		local val = PLY[key]
 		if val ~= nil then return val end
-		return (GetTable[self] or dt)[key]
+		val = ENT[key]
+		if val ~= nil then return val end
+		return (EntityTable[self] or empty)[key]
 	end
 
-	do
-		local WEP = FindMetaTable("Weapon")
-		function WEP:__index(key)
-			if (key == ownerkey) then return GetOwner(self) end
-			local val = WEP[key]
+	-- ent.Owner is the engine's owner, unless the entity has a field with that name
+	local function indexer(meta)
+		return function(self, key)
+			local val = meta[key]
 			if val ~= nil then return val end
-			val = ENT[key]
-			if val ~= nil then return val end
-			return (GetTable[self] or dt)[key]
+			val = (EntityTable[self] or empty)[key]
+			if val == nil and key == "Owner" then return GetOwner(self) end
+			return val
 		end
 	end
 
-	do
-		local VEH = FindMetaTable("Vehicle")
-		function VEH:__index(key)
-			if (key == ownerkey) then return GetOwner(self) end
-			local val = VEH[key]
-			if val ~= nil then return val end
-			val = ENT[key]
-			if val ~= nil then return val end
-			return (GetTable[self] or dt)[key]
-		end
-	end
-
-	-- do
-		-- local _R = debug.getregistry()
-		-- local ENTITY = _R.Entity
-
-		-- local entTabs = {
-			-- ["Entity"] = { __index = ENTITY },
-			-- ["Player"] = { __index = setmetatable( table.Copy( _R.Player ), { __index = ENTITY } ) },
-			-- ["Weapon"] = { __index = setmetatable( table.Copy( _R.Weapon ), { __index = ENTITY } ) },
-			-- ["Vehicle"] = { __index = setmetatable( table.Copy( _R.Vehicle ), { __index = ENTITY } ) },
-			-- ["NPC"] = { __index = setmetatable( table.Copy( _R.NPC ), { __index = ENTITY } ) }
-		-- }
-
-		-- local ownerkey = "Owner"
-		-- local copyKeys = {"MetaID", "MetaName", "__tostring", "__eq", "__concat"}
-		-- local copyKeysLength = #copyKeys
-
-		-- local function copyMetatable( ent, entTabName )
-			-- if (!entTabs[entTabName]) then return end
-			-- local tab = GetTable[ent]
-			-- setmetatable(tab, entTabs[entTabName])
-
-			-- local mt = {
-				-- __index = function( self, key )
-					-- if key == ownerkey then return GetOwner(self, key) end
-					-- return tab[key]
-				-- end,
-				-- __newindex = tab,
-				-- __metatable = ENTITY
-			-- }
-
-			-- local v
-			-- for i = 1, copyKeysLength do
-				-- v = copyKeys[i]
-				-- mt[v] = ENTITY[v]
-			-- end
-			-- v = nil
-
-			-- debug.setmetatable(ent, mt)
-		-- end
-
-		-- hook.Add("OnEntityCreated", "turbo.ChangeEntMeta", function(ent)
-			-- timer.Simple(0, function()
-				-- if (IsValid(ent)) then
-					-- copyMetatable(ent, debug.getmetatable(ent).MetaName)
-				-- end
-			-- end)
-		-- end, HOOK_MONITOR_HIGH)
-	-- end
+	ENT.__index = indexer(ENT)
+	-- These two find the functions of Entity through their own metatable, see above
+	WEP.__index = indexer(WEP)
+	VEH.__index = indexer(VEH)
 end

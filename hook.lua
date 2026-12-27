@@ -2,62 +2,47 @@ local debug_getinfo = debug.getinfo
 local isstring = isstring
 local isfunction = isfunction
 local IsValid = IsValid
-local pairs = pairs
+local next = next
 
-local hook_callbacks = {}
-local hook_index = {}
-local hook_id = {}
+local hook_callbacks = {} -- event -> list of functions to call
+local hook_index = {} -- event -> id -> position in the list
+local hook_free = {} -- event -> positions left by removed hooks
+local hook_table = {} -- event -> id -> function, as given to hook.Add
 
-local function GetTable() -- This function is now slow
-    local ret = {}
-    for name, callbacks in pairs(hook_callbacks) do
-        ret[name] = {}
-        local ids = hook_id[name]
-        for index = 1, #callbacks do
-            ret[name][ids[index]] = callbacks[index]
-        end
-    end
-    return ret
+local function EMPTY() end
+
+-- Do not change it: the hooks are called from the lists
+local function GetTable()
+	return hook_table
 end
 
 -- hook.Exists("HUDPaint", "test")
 local function Exists(name, id)
-    local index = hook_index[name]
-    return index and index[id] ~= nil
+	local index = hook_index[name]
+	return index ~= nil and index[id] ~= nil
 end
 
 -- hook.HasHook("HUDPaint")
 local function HasHook(event_name)
-    return hook_index[event_name] ~= nil
+	local index = hook_index[event_name]
+	return index ~= nil and next(index) ~= nil
 end
 
 -- hook.GetHook("HUDPaint", "test")
 local function GetHook(name, uniq) -- @return function
-    local index = hook_index[name]
-    if not index then return end
-    
-    local id = index[uniq]
-    return id and hook_callbacks[name][id]
+	local hooks = hook_table[name]
+	return hooks and hooks[uniq]
 end
 
 local function Call(name, gm, ...)
 	local callbacks = hook_callbacks[name]
 
 	if callbacks ~= nil then
-		local i = #callbacks
+		for i = #callbacks, 1, -1 do
+			local a, b, c, d, e, f = callbacks[i](...)
 
-		if i > 0 then
-			::runhook::
-			local v = callbacks[i]
-			if v ~= nil then
-				local a, b, c, d, e, f = v(...)
-
-				if a ~= nil then
-					return a, b, c, d, e, f
-				end
-
-				i = i - 1
-				goto runhook
+			if a ~= nil then
+				return a, b, c, d, e, f
 			end
 		end
 	end
@@ -71,70 +56,59 @@ local function Call(name, gm, ...)
 end
 
 local function Run(name, ...)
-	return Call(name, GAMEMODE, ...)
+	-- Not the local function: addons may replace hook.Call
+	return hook.Call(name, GAMEMODE, ...)
 end
 
 local function Remove(name, id)
-	local callbacks = hook_callbacks[name]
-	if not callbacks then return end
-
 	local indexes = hook_index[name]
-	local index = indexes[id]
+	local index = indexes and indexes[id]
 	if not index then return end
 
-	local count = #callbacks
-	local ids = hook_id[name]
+	-- The others keep their position, or a call in progress would skip or repeat one of them
+	hook_callbacks[name][index] = EMPTY
+	indexes[id] = nil
+	hook_table[name][id] = nil
 
-	if count == index then
-		callbacks[index] = nil
-		indexes[id] = nil
-		ids[index] = nil
-	else
-		callbacks[index] = callbacks[count]
-		callbacks[count] = nil
-
-		local lastid = ids[count]
-		indexes[id] = nil
-		indexes[lastid] = index
-
-		ids[index] = lastid
-		ids[count] = nil
-	end
+	local free = hook_free[name]
+	free[#free + 1] = index
 end
 
 local function Add(name, id, callback)
-    if isfunction(id) then
-        callback = id
-        id = debug_getinfo(callback, "S").short_src
-    end
+	if isfunction(id) then
+		callback = id
+		id = debug_getinfo(callback, "S").short_src
+	end
 
 	if not callback then return end
-    if hook_callbacks[name] == nil then
-        hook_callbacks[name] = {}
-        hook_index[name] = {}
-        hook_id[name] = {}
-    end
+	if hook_callbacks[name] == nil then
+		hook_callbacks[name] = {}
+		hook_index[name] = {}
+		hook_free[name] = {}
+		hook_table[name] = {}
+	end
 
-    if Exists(name, id) then Remove(name, id) end
-    local callbacks = hook_callbacks[name]
-    local indexes = hook_index[name]
+	local callbacks = hook_callbacks[name]
+	local indexes = hook_index[name]
+	hook_table[name][id] = callback
 
 	if not isstring(id) then
 		local orig = callback
 		callback = function(...)
 			if IsValid(id) then return orig(id, ...) end
-			local index = indexes[id]
 			Remove(name, id)
-
-			local nextcallback = callbacks[index]
-			if nextcallback ~= nil then return nextcallback(...) end
 		end
 	end
 
-	local index = #callbacks + 1
+	local index = indexes[id]
+	if not index then
+		local free = hook_free[name]
+		index = free[#free]
+		if index then free[#free] = nil else index = #callbacks + 1 end
+	end
+
 	callbacks[index] = callback
 	indexes[id] = index
-	hook_id[name][index] = id
 end
 
 hook = setmetatable({
