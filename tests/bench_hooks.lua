@@ -45,7 +45,12 @@ end
 local source = file.Read("includes/modules/hook.lua", "LUA") or ""
 local library = source:find("GetULibTable", 1, true) and "hook_v2.lua" or source:find("hook_callbacks", 1, true) and "hook.lua" or "Original"
 if library ~= "Original" then
-	library = library .. (source:find("MANY_HOOKS", 1, true) and " (new)" or " (before the generated functions)")
+	local limit = source:find("MANY_HOOKS", 1, true)
+	if library == "hook.lua" and limit then
+		library = library .. " (1.0.1 to 1.0.3)" -- they called the hooks through a loop at first
+	else
+		library = library .. ((limit or source:find("hook_compiled", 1, true)) and " (new)" or " (before the generated functions)")
+	end
 end
 
 local row = { library .. ", " .. (jit.arch == "x64" and "64-bit" or "32-bit") }

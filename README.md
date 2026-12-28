@@ -15,18 +15,18 @@ Only install one hook library:
 - `hook_v2.lua` has priorities (`HOOK_HIGH`, `POST_HOOK`...) and takes the place of the one of ULib, whose priorities still work.
 - `hook.lua` is smaller and ignores priorities. ULib replaces it with its own, so it is of no use with ULib.
 
-Time of `hook.Run` on a real server with one bot, for 8 events in turn, in nanoseconds (medians of 3 starts, Linux, x86-64 branch 2026.04.29). In the last column the events have 1, 40, 2, 9, 1, 20, 3 and 5 hooks:
+Time of `hook.Run` on a real server with one bot, for 8 events in turn, in nanoseconds (medians of 3 starts, 8 for `hook.lua`, Linux, x86-64 branch 2026.04.29). In the last column the events have 1, 40, 2, 9, 1, 20, 3 and 5 hooks:
 
 | Hooks on the event | 1 | 4 | 16 | 40 | 1 to 40 |
 |:---|---:|---:|---:|---:|---:|
 | Original, 32-bit | 99 | 239 | 862 | 2446 | 617 |
-| `hook.lua`, 32-bit | 14 | 21 | 68 | 152 | 86 |
+| `hook.lua`, 32-bit | 14 | 21 | 60 | 155 | 47 |
 | `hook_v2.lua`, 32-bit | 14 | 38 | 75 | 169 | 52 |
 | Original, 64-bit | 97 | 241 | 900 | 2475 | 581 |
-| `hook.lua`, 64-bit | 15 | 22 | 66 | 130 | 80 |
+| `hook.lua`, 64-bit | 15 | 26 | 62 | 133 | 45 |
 | `hook_v2.lua`, 64-bit | 14 | 41 | 73 | 137 | 49 |
 
-With 4 hooks, `hook.lua` took some 170 ns in one start out of three. To measure your own server, see the top of `tests/bench_hooks.lua`.
+Up to version 1.0.3, `hook.lua` was 5 to 10 times slower than usual for some of these events in 11 starts out of 24. To measure your own server, see the top of `tests/bench_hooks.lua`.
 
 # The limits of LuaJIT
 

@@ -698,6 +698,26 @@ for _, hookFile in ipairs({ "hook.lua", "hook_v2.lua" }) do
 	end
 end
 
+-- Calls through a loop before that could leave the event slow, so none is made with several hooks
+function tests.hook_function_at_first_call()
+	newGame("server", "hook.lua")
+	local made, calls = engine_calls.CompileString or 0, 0
+	local function run(name, functions, hooks)
+		calls = 0
+		hook.Run(name)
+		equal(calls, hooks, "hooks called") equal((engine_calls.CompileString or 0) - made, functions, "functions made")
+	end
+	local function add(name, id) hook.Add(name, id, function() calls = calls + 1 end) end
+
+	add("E", "a") run("E", 0, 1)
+	add("E", "b") run("E", 1, 2) run("E", 1, 2)
+	add("E", "b") run("E", 1, 2) -- replaced
+	hook.Remove("E", "a") run("E", 1, 1)
+	add("E", "c") run("E", 1, 2) -- in the place of the removed one
+	add("E", "d") run("E", 2, 3)
+	add("Other", "a") add("Other", "b") run("Other", 3, 2) run("E", 3, 3)
+end
+
 function tests.hook_v2_priorities()
 	newGame("server", "hook_v2.lua")
 	local order, results = "", nil
