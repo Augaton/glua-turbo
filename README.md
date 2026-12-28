@@ -73,7 +73,7 @@ Time of one call on a real server with 4 bots, in nanoseconds (medians of 9 star
 | `Player:UserID` | 77 | 44 | 77 | 40 |
 | `Player:SteamID` | 94 | 44 | 105 | 42 |
 | `Player:SteamID64` | 485 | 44 | 218 | 40 |
-| `Player:SetPos` | 23900 | 27800 | 13400 | 16300 |
+| `Player:SetPos` | 22200 | 21500 | 12800 | 14000 |
 | `Player:LagCompensation`, on and off | 141 | 338 | 157 | 232 |
 | `Player:GetEyeTrace` | 8850 | 8240 | 9220 | 6760 |
 | `Player:GetEyeTraceNoCursor` | 9120 | 8030 | 8570 | 6770 |
@@ -107,7 +107,7 @@ Time of one call on a real server with 4 bots, in nanoseconds (medians of 9 star
 
 - This is for code that LuaJIT does not compile, as when there is a call to the engine next to it. In a loop that it does compile, most of the times of glua-turbo that are under 100 here become 1 or less, but not the original ones that call the engine.
 - `field` is a value of the table of the entity, `missing` a name that has no value, and `GetPos` only finds the function, without calling it.
-- The times above 5000 change by 5 to 25 % from one start to another: small differences there mean nothing.
+- The times above 5000 change by 5 to 25 % from one start to another: small differences there mean nothing. `Player:SetPos` changes even more: compared in the same start, glua-turbo adds 250 to 300 nanoseconds to it.
 - Some calls are slower than the original: finding a function of an entity through a weapon, by a few nanoseconds, `Entity(1)`, `Entity:LookupSequence` for the first 15 to 20 animations of a model, `Player:LagCompensation`, and `util.BlastDamageSqr` when nobody is near. `net.WriteSteamID64` takes more time than `net.WriteString`, but sends 41 bits instead of 144.
 - Not measured: the functions that read a net message, and everything on the client.
 
