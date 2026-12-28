@@ -91,7 +91,7 @@ local function newGame(realm, hookFile, isLemni)
 	engine = { TickCount = function() return tick end }
 	timer = { Simple = function(_, func) timers[#timers + 1] = func end, Create = function(_, _, _, func) timers.convar = func end, Adjust = function() end }
 	file = { Exists = function() return false end }
-	function CompileString(source, name) return assert(loadstring(source, name)) end
+	function CompileString(source, name) count("CompileString") return assert(loadstring(source, name)) end
 	local function fail(message) error(message, 2) end
 	ErrorNoHalt, ErrorNoHaltWithStack = fail, fail
 
@@ -278,6 +278,55 @@ function tests.net()
 	net.Incoming(116, "ply")
 end
 
+function tests.split_string()
+	newGame("server")
+	dofile("3_glua_ext.lua")
+	local function split(separator, str) return table.concat(string.SplitString(separator, str), "|") end
+	equal(split(",", "a,b,,c"), "a|b||c") equal(split(",", ",a,"), "|a") equal(split(",", "abc"), "abc") equal(split(",", ""), "")
+	equal(split(", ", "a, b, , c"), "a|b||c", "separator of 2 characters") equal(split(", ", ", a, "), "|a") equal(split(", ", "a,b"), "a,b")
+	equal(split("%d", "1%d2"), "1|2", "not a pattern") equal(split("", "abc"), "abc", "no separator")
+end
+
+function tests.blast_damage()
+	newGame("server")
+	local vector = {}
+	vector.__index = vector
+	local function at(x) return setmetatable({ x = x }, vector) end
+	function vector:DistToSqr(other) return (self.x - other.x) ^ 2 end
+	function vector:Distance(other) return math.abs(self.x - other.x) end
+	vector_up, DMG_BLAST = at(0), 64
+
+	-- As in the game, there is only one CTakeDamageInfo
+	local info = {}
+	for _, name in ipairs({ "Attacker", "Inflictor", "Damage", "DamageType", "DamageForce", "DamagePosition" }) do
+		info["Set" .. name] = function(self, value) self[name] = value end
+	end
+	function DamageInfo() return info end
+	function util.TraceLine(data) data.output.Hit = false data.filter[2].trace = data.start.x .. data.filter[1] end
+
+	local log, players = {}, {}
+	local function add(name, x, onDamage)
+		players[#players + 1] = {
+			GetPos = function() return at(x) end, NearestPoint = function() return at(x) end,
+			TakeDamageInfo = function(self, dmg)
+				log[#log + 1] = table.concat({ name, dmg.Damage, dmg.Inflictor, dmg.Attacker, dmg.DamagePosition.x, self.trace }, " ")
+				if onDamage then onDamage(dmg) end
+			end
+		}
+	end
+	player.Iterator = function() return ipairs(players), players end
+
+	dofile("3_glua_ext.lua")
+	add("a", 10, function(dmg)
+		dmg:SetAttacker("changed by a hook")
+		util.BlastDamageSqr("barrel", "world", at(500), 100, 50)
+	end)
+	add("b", 20)
+	add("near the barrel", 450)
+	util.BlastDamageSqr("rocket", "shooter", at(0), 100, 100)
+	equal(table.concat(log, ", "), "a 90 rocket shooter 0 0rocket, near the barrel 25 barrel world 500 500barrel, b 80 rocket shooter 0 0rocket")
+end
+
 for _, hookFile in ipairs({ "hook.lua", "hook_v2.lua" }) do
 	tests[hookFile] = function()
 		newGame("server", hookFile)
@@ -324,6 +373,47 @@ for _, hookFile in ipairs({ "hook.lua", "hook_v2.lua" }) do
 		received = nil
 		hook.Run("Ent", 4)
 		equal(received, nil) equal(hook.HasHook("Ent"), false)
+	end
+
+	-- Same results with a long list that is called often, for which hook.lua makes a function
+	tests[hookFile .. " many hooks"] = function()
+		newGame("server", hookFile)
+		local calls, compiled = {}, engine_calls.CompileString or 0
+		local function log(name, result) return function(...) calls[#calls + 1] = name .. select("#", ...) return result end end
+		local function run(...) calls = {} local result = hook.Run(...) table.sort(calls) return table.concat(calls, " "), result end
+		local function runOften(...) for _ = 1, 300 do hook.Run(...) end return run(...) end
+
+		for i = 1, 9 do hook.Add("E", "h" .. i, log("h" .. i .. ":")) end
+		equal(runOften("E", nil, nil), "h1:2 h2:2 h3:2 h4:2 h5:2 h6:2 h7:2 h8:2 h9:2", "trailing nil")
+		if hookFile == "hook.lua" then equal(engine_calls.CompileString, compiled + 1, "functions made") end
+
+		-- Changes made after that
+		hook.Add("E", "h1", log("H1:")) hook.Remove("E", "h2") hook.Add("E", "h10", log("h10:"))
+		equal(run("E"), "H1:0 h10:0 h3:0 h4:0 h5:0 h6:0 h7:0 h8:0 h9:0")
+		hook.Add("E", "h11", log("h11:"))
+		equal(run("E"), "H1:0 h10:0 h11:0 h3:0 h4:0 h5:0 h6:0 h7:0 h8:0 h9:0", "one more hook")
+		equal(runOften("E", 1), "H1:1 h10:1 h11:1 h3:1 h4:1 h5:1 h6:1 h7:1 h8:1 h9:1")
+
+		GAMEMODE.E = function(self, a, b) return self == GAMEMODE and a + b end
+		equal(select(2, run("E", 1, 2)), 3, "gamemode")
+		equal(hook.Call("E", nil, 1, 2), nil, "without a gamemode")
+		hook.Add("E", "h5", function() return "x", nil, 3, nil, nil, 6 end)
+		local a, b, c, d, e, f = hook.Run("E", 1, 2)
+		equal(a, "x") equal(b, nil) equal(c, 3) equal(d, nil) equal(e, nil) equal(f, 6)
+		hook.Remove("E", "h5")
+
+		-- A call in progress: a removed hook no longer runs, the others run once
+		hook.Add("E", "h6", function()
+			for i = 1, 11 do if i ~= 6 then hook.Remove("E", "h" .. i) end end
+			for i = 20, 30 do hook.Add("E", "h" .. i, log("h" .. i .. ":")) end
+			calls = {}
+		end)
+		run("E", 1, 2)
+		for _, name in ipairs(calls) do assert(name:match("^h[23]%d:2$"), name .. " was removed") end
+		local seen = {}
+		for _, name in ipairs(calls) do assert(not seen[name], name .. " ran twice") seen[name] = true end
+		hook.Remove("E", "h6")
+		equal(select(2, runOften("E", 1, 2)), 3) equal(#calls, 11)
 	end
 end
 

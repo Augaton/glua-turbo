@@ -105,24 +105,34 @@ do
         -- sum = 0.69100000000003
         -- avg = 0.0069100000000003
         -- median = 0.0059999999999718
-	local strLen = string.len
+	local strLen, strFind = string.len, string.find
 	string.SplitString = function(separator, str)
 		local results = {}
 		local index, lastPos = 1, 1
 		local i, iMax = 1, strLen(str)
 		local lastArg
 
-		::iter::
-		if strSub(str, i, i) == separator then
-			lastArg = strSub(str, lastPos, i - 1)
-			-- #lastArg > 0 then
-				results[index] = lastArg
-				index = index + 1
-			-- end
-			lastPos = i + 1
+		if strLen(separator) > 1 then
+			-- The loop below only compares one character
+			local first, last = strFind(str, separator, 1, true)
+			while first do
+				results[index] = strSub(str, lastPos, first - 1)
+				index, lastPos = index + 1, last + 1
+				first, last = strFind(str, separator, lastPos, true)
+			end
+		else
+			::iter::
+			if strSub(str, i, i) == separator then
+				lastArg = strSub(str, lastPos, i - 1)
+				-- #lastArg > 0 then
+					results[index] = lastArg
+					index = index + 1
+				-- end
+				lastPos = i + 1
+			end
+			i = i + 1
+			if i <= iMax then goto iter end
 		end
-		i = i + 1
-		if i <= iMax then goto iter end
 
 		lastArg = strSub(str, lastPos)
 		if lastArg ~= "" then results[index] = lastArg end
@@ -142,9 +152,6 @@ do
 			-- avg = 0.858
 			-- median = 0.858
 
-	local trace = {}
-	local traceData = {output = trace, filter = {}}
-
 	function util.BlastDamageSqr(inflictor, attacker, damageOrigin, damageRadius, damage)
 		if damage == 0 then return end
 
@@ -152,15 +159,9 @@ do
 		local ply = NULL
 		local dmg = 0
 
-		local info = DamageInfo()
-		info:SetAttacker(attacker)
-		info:SetInflictor(inflictor)
-		info:SetDamageType(DMG_BLAST)
-		info:SetDamageForce(vector_up)
-		info:SetDamagePosition(damageOrigin)
-
-		traceData.start = damageOrigin
-		traceData.filter[1] = inflictor
+		-- Not shared by the calls: the damage of an explosion can start another one
+		local trace = {}
+		local traceData = {start = damageOrigin, output = trace, filter = {inflictor}}
 
 		local sqr = damageRadius * damageRadius
 		local dist = 0
@@ -185,6 +186,14 @@ do
 					end
 
 					if dmg > 0 then
+						-- For each player: the game only has one DamageInfo, which the hooks of the
+						-- previous player may have changed
+						local info = DamageInfo()
+						info:SetAttacker(attacker)
+						info:SetInflictor(inflictor)
+						info:SetDamageType(DMG_BLAST)
+						info:SetDamageForce(vector_up)
+						info:SetDamagePosition(damageOrigin)
 						info:SetDamage(dmg)
 						ply:TakeDamageInfo(info)
 					end

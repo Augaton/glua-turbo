@@ -3,11 +3,21 @@ local isstring = isstring
 local isfunction = isfunction
 local IsValid = IsValid
 local next = next
+local CompileString = CompileString
+local concat = table.concat
+
+-- LuaJIT does not compile well one loop that calls many different hooks. An event with at least
+-- this number of positions in its list gets a function of its own, without a loop.
+local MANY_HOOKS = 8
+-- Calls to wait for after the list has grown: hooks are often added one after the other
+local CALLS_BEFORE_COMPILE = 200
 
 local hook_callbacks = {} -- event -> list of functions to call
 local hook_index = {} -- event -> id -> position in the list
 local hook_free = {} -- event -> positions left by removed hooks
 local hook_table = {} -- event -> id -> function, as given to hook.Add
+local hook_compiled = {} -- event -> function made for the length of its list
+local hook_calls = {} -- event -> number of calls since its list has grown
 
 local function EMPTY() end
 
@@ -34,11 +44,33 @@ local function GetHook(name, uniq) -- @return function
 	return hooks and hooks[uniq]
 end
 
+-- Does the same as Call. The hooks are read from the list, so they can still be replaced or removed.
+local function Compile(name, callbacks)
+	local source = { "local callbacks, name = ... return function(gm, ...)" }
+	for i = #callbacks, 1, -1 do
+		source[#source + 1] = "do local a, b, c, d, e, f = callbacks[" .. i .. "](...) if a ~= nil then return a, b, c, d, e, f end end"
+	end
+	source[#source + 1] = "local callback = gm and gm[name] if callback then return callback(gm, ...) end end"
+
+	return CompileString(concat(source, "\n"), "hook." .. tostring(name))(callbacks, name)
+end
+
 local function Call(name, gm, ...)
 	local callbacks = hook_callbacks[name]
 
 	if callbacks ~= nil then
-		for i = #callbacks, 1, -1 do
+		local count = #callbacks
+
+		if count >= MANY_HOOKS then
+			local compiled = hook_compiled[name]
+			if compiled then return compiled(gm, ...) end
+
+			local calls = (hook_calls[name] or 0) + 1
+			hook_calls[name] = calls
+			if calls > CALLS_BEFORE_COMPILE then hook_compiled[name] = Compile(name, callbacks) end
+		end
+
+		for i = count, 1, -1 do
 			local a, b, c, d, e, f = callbacks[i](...)
 
 			if a ~= nil then
@@ -104,7 +136,12 @@ local function Add(name, id, callback)
 	if not index then
 		local free = hook_free[name]
 		index = free[#free]
-		if index then free[#free] = nil else index = #callbacks + 1 end
+		if index then
+			free[#free] = nil
+		else
+			index = #callbacks + 1
+			hook_compiled[name], hook_calls[name] = nil, nil
+		end
 	end
 
 	callbacks[index] = callback
