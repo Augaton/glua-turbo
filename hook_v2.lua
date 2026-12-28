@@ -30,10 +30,10 @@ local _GLOBAL = _G
 
 local EMPTY_FUNC = function() end
 
--- LuaJIT 2.1.0-beta3, in the 64-bit game, does not compile well one loop that calls many different
--- hooks. There, from this number of normal hooks, an event gets a function of its own, without a loop.
--- The loops are faster with the 32-bit game (2.0.4), and as fast with later versions (Rusty SRCDS).
-local MANY_HOOKS = jit.version_num == 20100 and 4 or math.huge
+-- LuaJIT does not compile well one loop that calls many different hooks, whatever its version. From
+-- this number of normal hooks, an event gets a function of its own, without a loop.
+-- To measure it, give each hook code of its own: copies of one function hide the problem.
+local MANY_HOOKS = 2
 -- Calls to wait for before making one: hooks are often added one after the other
 local CALLS_BEFORE_COMPILE = 200
 
