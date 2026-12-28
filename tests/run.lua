@@ -3,7 +3,7 @@
 
 local original = {}
 for k, v in pairs(_G) do original[k] = v end
-local replaced = { math = { "Clamp" }, table = { "Random", "Shuffle", "Remove" }, string = { "SplitString", "Trim", "Replace" } }
+local replaced = { math = { "Clamp" }, table = { "Random", "Shuffle", "Remove", "Copy", "Merge" }, string = { "SplitString", "Trim", "Replace" } }
 
 local tick, engine_calls, timers
 
@@ -98,7 +98,7 @@ local function newGame(realm, hookFile, isLemni)
 	util = { NetworkIDToString = function(id) count("NetworkIDToString") return id == 5 and "Some_Message" or nil end }
 	game = { SinglePlayer = function() return false end, IsDedicated = function() return true end, MaxPlayers = function() return 64 end,
 		CleanUpMap = function(...) engine_calls.cleanup = { ... } end }
-	scripted_ents, ents, player = { Register = function() end }, {}, {}
+	scripted_ents, ents, player, weapons = { Register = function() end }, {}, {}, {}
 	function RunConsoleCommand(name, value) engine_calls[name] = value end
 	CreateConVar = function() end
 	cam = { Start = function(t) engine_calls.view = { fov = t.fov, w = t.w, znear = t.znear, origin = t.origin } end, StartOrthoView = function() end, EndOrthoView = function() count("end ortho") end }
@@ -511,6 +511,147 @@ function tests.trim_replace()
 	string.Trim = Trim
 	dofile("3_glua_ext.lua")
 	equal(string.Trim, Trim, "Rusty SRCDS keeps its own Trim")
+end
+
+-- The module weapons of the game, with its table.Copy and table.Merge
+local function gameWeapons()
+	local list, log = {}, {}
+	function Msg(message) log[#log + 1] = message end
+	function table.Copy(t, done)
+		local copy = setmetatable({}, debug.getmetatable(t))
+		for k, v in pairs(t) do
+			if istable(v) then
+				done = done or {}
+				done[t] = copy
+				copy[k] = done[v] or table.Copy(v, done)
+			else
+				copy[k] = v
+			end
+		end
+		return copy
+	end
+	function table.Merge(dest, source)
+		for k, v in pairs(source) do
+			if istable(v) and istable(dest[k]) then table.Merge(dest[k], v) else dest[k] = v end
+		end
+	end
+	local function inherit(t, base)
+		for k, v in pairs(base) do
+			if t[k] == nil then t[k] = v elseif k ~= "BaseClass" and istable(t[k]) and istable(v) then inherit(t[k], v) end
+		end
+		t.BaseClass = base
+		return t
+	end
+	function weapons.GetStored(name) return list[name] end
+	function weapons.Get(name, retval)
+		local stored = weapons.GetStored(name)
+		if not stored then return nil end
+		retval = retval or {}
+		for k, v in pairs(stored) do if istable(v) then retval[k] = table.Copy(v) else retval[k] = v end end
+		retval.Base = retval.Base or "weapon_base"
+		if retval.Base ~= name then
+			local base = weapons.Get(retval.Base)
+			if base then retval = inherit(retval, base) else Msg("ERROR: Trying to derive weapon " .. name .. " from non existant SWEP " .. retval.Base .. "!\n") end
+		end
+		return retval
+	end
+	-- existing: the weapons in the game, by class
+	function weapons.Register(t, name, existing)
+		list[name] = t
+		for class, weapon in pairs(existing or {}) do table.Merge(weapon, weapons.Get(class)) end
+	end
+	return list, log
+end
+
+local function sameContent(a, b, path)
+	if not istable(a) or not istable(b) then return equal(a, b, path) end
+	local _ = a.any, b.any -- fills BaseClass
+	equal(getmetatable(a), getmetatable(b), path .. " metatable")
+	for k, v in pairs(a) do sameContent(v, b[k], path .. "." .. tostring(k)) end
+	for k in pairs(b) do assert(a[k] ~= nil, path .. "." .. tostring(k) .. " is missing") end
+end
+
+function tests.weapons_same_as_game()
+	newGame("server")
+	local list, log = gameWeapons()
+	local gameGet = weapons.Get
+	dofile("3_glua_ext.lua")
+	local newGet = weapons.Get
+	assert(newGet ~= gameGet)
+	local color = FindMetaTable("Color")
+	local function value(depth)
+		local kind = math.random(depth > 0 and 7 or 4)
+		if kind == 1 then return false elseif kind <= 4 then return math.random(1000) end
+		local tab = kind == 5 and setmetatable({}, color) or {}
+		for _ = 1, math.random(0, 4) do tab[math.random(2) == 1 and math.random(3) or ("abc"):sub(math.random(3)):sub(1, 1)] = value(depth - 1) end
+		return tab
+	end
+	local names = { "weapon_base", "gun_base", "rifle_base", "rifle" }
+	for _ = 1, 3000 do
+		for i, name in ipairs(names) do
+			list[name] = { Base = names[i - 1], ClassName = name }
+			for _ = 1, math.random(0, 6) do list[name][("abcd"):sub(math.random(4)):sub(1, 1)] = value(3) end
+		end
+		if math.random(10) == 1 then list[names[math.random(2)]] = nil end -- a base class is missing
+		local before = table.Copy(list)
+		for _, name in ipairs(names) do
+			local given = math.random(3) == 1 and { a = value(2), c = 1 } or nil -- a table to fill
+			local function run(get)
+				for i = #log, 1, -1 do log[i] = nil end
+				weapons.Get = get -- the one of the game calls it for the base classes
+				return get(name, given and table.Copy(given)), table.concat(log)
+			end
+			local expected, expectedLog = run(gameGet)
+			local actual, actualLog = run(newGet)
+			equal(actualLog, expectedLog)
+			sameContent(actual, expected, name)
+		end
+		sameContent(list, before, "classes")
+	end
+end
+
+function tests.weapons()
+	newGame("server")
+	local list = gameWeapons()
+	dofile("3_glua_ext.lua")
+	local get = weapons.Get
+	list.weapon_base = { Slots = { 1 }, Damage = 5, Ammo = { type = "none" } }
+	list.gun_base = { Base = "weapon_base", Think = "think of gun_base", Sounds = { fire = "bang" } }
+	list.gun = { Base = "gun_base", Think = "think of gun", Ammo = { size = 30 } }
+	equal(weapons.Get("unknown"), nil)
+
+	local a, b = weapons.Get("gun"), weapons.Get("gun")
+	equal(next(a.BaseClass), nil, "BaseClass filled for nothing")
+	equal(a.BaseClass.Think, "think of gun_base") equal(a.BaseClass.BaseClass.Damage, 5) equal(a.BaseClass.missing, nil)
+
+	-- Nothing is shared by two weapons, nor with their class
+	a.Slots[1], a.Ammo.size, a.Sounds.fire, a.BaseClass.Sounds.fire, a.BaseClass.BaseClass.Slots[1] = 0, 0, 0, 0, 0
+	a.BaseClass.Think = "changed"
+	for _, weapon in ipairs({ b, weapons.Get("gun") }) do
+		equal(weapon.Slots[1], 1) equal(weapon.Ammo.size, 30) equal(weapon.Sounds.fire, "bang")
+		equal(weapon.BaseClass.Sounds.fire, "bang") equal(weapon.BaseClass.BaseClass.Slots[1], 1) equal(weapon.BaseClass.Think, "think of gun_base")
+	end
+
+	local written = weapons.Get("gun")
+	written.BaseClass.Think = "mine"
+	equal(written.BaseClass.Damage, 5) equal(written.BaseClass.Think, "mine", "written before anything is read")
+	local copied = table.Copy(weapons.Get("gun"))
+	equal(copied.BaseClass.Think, "think of gun_base", "BaseClass of a copy") equal(copied.BaseClass.Damage, 5)
+
+	list.weapon_base.Damage, list.gun_base.Sounds.fire = 9, "boom"
+	local changed = weapons.Get("gun")
+	equal(changed.Damage, 9, "class changed while the game runs") equal(changed.Sounds.fire, "boom") equal(changed.BaseClass.Damage, 9)
+
+	-- The file of gun_base is saved again
+	local untouched = weapons.Get("gun")
+	weapons.Register({ Base = "weapon_base", Think = "new think" }, "gun_base", { gun = b })
+	weapons.Register(list.gun_base, "gun_base", { gun = untouched })
+	equal(b.BaseClass.Think, "new think", "BaseClass after a reload") equal(untouched.BaseClass.Think, "new think", "BaseClass after a reload")
+	equal(weapons.Get, get, "after Register") equal(next(weapons.Get("gun").BaseClass), nil)
+
+	list.gun_base.Base = "gun"
+	local ok, err = pcall(weapons.Get, "gun")
+	equal(ok, false) assert(err:find("never end", 1, true), err)
 end
 
 function tests.jit()

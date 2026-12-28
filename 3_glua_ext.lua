@@ -162,6 +162,88 @@ if not lemni then
 	end
 end
 
+-- The game calls weapons.Get for each new weapon. The original also makes its BaseClass, with everything the weapon
+-- inherits, then the BaseClass of that one, and so on, but few weapons use them. Here, BaseClass is only filled when
+-- something is read or written in it: until then, pairs finds nothing there.
+do
+	local istable, pairs, setmetatable, copy = istable, pairs, setmetatable, table.Copy
+	local originalGet, originalRegister = weapons.Get, weapons.Register
+
+	local function fill(self, name)
+		setmetatable(self, nil)
+		weapons.Get(name, self)
+	end
+
+	local metatables = {}
+	local function newBaseClass(name)
+		local meta = metatables[name]
+		if not meta then
+			meta = {
+				__index = function(self, key) fill(self, name) return self[key] end,
+				__newindex = function(self, key, value) fill(self, name) self[key] = value end
+			}
+			metatables[name] = meta
+		end
+		return setmetatable({}, meta)
+	end
+
+	-- Adds what is missing in tab. From the closest base class to the furthest: a value that is not a table stops
+	-- the ones of the next classes from going into the table that hides it.
+	local inheritTable
+	local function inherit(tab, base, stopped)
+		for k, v in pairs(base) do
+			if k ~= "BaseClass" then
+				local own = tab[k]
+				if own == nil then
+					tab[k] = istable(v) and copy(v) or v
+				elseif istable(own) and not stopped[own] then
+					if istable(v) then inheritTable(own, v, stopped) else stopped[own] = true end
+				end
+			end
+		end
+	end
+
+	-- As in the original, the tables inside have a BaseClass too
+	function inheritTable(tab, base, stopped)
+		inherit(tab, base, stopped)
+		if tab.BaseClass then inheritTable(tab.BaseClass, base, stopped) else tab.BaseClass = copy(base) end
+	end
+
+	function weapons.Get(name, retval)
+		local stored = weapons.GetStored(name)
+		if not stored then return nil end
+
+		retval = retval or {}
+		for k, v in pairs(stored) do retval[k] = istable(v) and copy(v) or v end
+		retval.Base = retval.Base or "weapon_base"
+
+		local class, base, stopped = name, retval.Base, {}
+		for _ = 1, 100 do
+			if base == class then return retval end
+
+			stored = weapons.GetStored(base)
+			if not stored then
+				Msg("ERROR: Trying to derive weapon " .. tostring(class) .. " from non existant SWEP " .. tostring(base) .. "!\n")
+				return retval
+			end
+
+			if class == name then retval.BaseClass = newBaseClass(base) end
+			inherit(retval, stored, stopped)
+			class, base = base, stored.Base or "weapon_base"
+		end
+		error("weapons.Get: the base classes of " .. tostring(name) .. " never end")
+	end
+
+	-- When the file of a weapon changes, the original merges the new class into the weapons that exist, with
+	-- pairs: it needs a BaseClass that is already filled
+	function weapons.Register(...)
+		local get = weapons.Get
+		weapons.Get = originalGet
+		originalRegister(...)
+		weapons.Get = get
+	end
+end
+
 -- The game already keeps the lists of its iterators up to date
 
 -- example ::
