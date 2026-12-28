@@ -82,6 +82,36 @@ do
 		EntityTable[self] = nil
 	end
 
+	-- The engine compares the name with the ones of all the animations of the model, and a player has 465 of them.
+	-- Keep the number, then only ask the engine if it still has this name. It may not: GetModel does not always give
+	-- the model that is really used, and for an activity like ACT_IDLE the engine picks an animation at random.
+	-- Names that are not found are not kept: the model may not be loaded yet.
+	CEntityLookupSequence = CEntityLookupSequence or ENT.LookupSequence
+	local CLookupSequence, GetModel = CEntityLookupSequence, ENT.GetModel
+	local GetSequenceName, SequenceDuration = ENT.GetSequenceName, ENT.SequenceDuration
+	local lower, sequences = string.lower, {}
+
+	function ENT:LookupSequence(name)
+		local model = GetModel(self)
+		local known = sequences[model]
+		local id = known and known[name]
+		if id then
+			local label = GetSequenceName(self, id)
+			if label == name or lower(label) == lower(name) then return id, SequenceDuration(self, id) end
+		end
+
+		local duration
+		id, duration = CLookupSequence(self, name)
+		if model and id and id >= 0 then
+			if not known then
+				known = {}
+				sequences[model] = known
+			end
+			known[name] = id
+		end
+		return id, duration
+	end
+
 	local GetOwner = ENT.GetOwner
 	local empty = {}
 

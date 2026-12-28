@@ -346,6 +346,110 @@ function tests.entity_class()
 	equal(newClasses("client"), true, "client") equal(newClasses("server", true), true, "Lemni SRCDS keeps its own GetClass")
 end
 
+function tests.entity_animations()
+	-- Each model has a list of { name, activity }, the first one has the number 0
+	local lists = {
+		man = { { "ref" }, { "idle_all", "ACT_IDLE" }, { "Walk_All", "ACT_WALK" }, { "sit", "ACT_SIT" }, { "sit" }, { "idle_angry", "ACT_IDLE" } },
+		woman = { { "ref" }, { "sit", "ACT_SIT" }, { "idle_all", "ACT_IDLE" }, { "walk_all", "ACT_WALK" } },
+		error = { { "idle_all" } },
+	}
+	-- model: what GetModel tells. real: what the engine uses, nothing for an entity without animations.
+	local model, real, pose, searches, picks, game
+	local function newAnimations(realm, isLemni)
+		newGame(realm, nil, isLemni)
+		model, real, pose, searches, picks = {}, {}, 0, 0, 0
+		local ENT = FindMetaTable("Entity")
+		local function check(ent) if ent == NULL then error("Tried to use a NULL entity!", 3) end end
+		function ENT:GetModel() check(self) return model[self] end
+		function ENT:SetModel(name) model[self], real[self] = name, name end
+		function ENT:GetSequenceName(id) check(self) assert(id >= 0, "bad number") local list = lists[real[self]] return list and list[id + 1] and list[id + 1][1] or "Unknown" end
+		function ENT:SequenceDuration(id) check(self) return id + pose end
+		function ENT:LookupSequence(name)
+			check(self)
+			if original.type(name) ~= "string" and original.type(name) ~= "number" then error("bad argument #1 to 'LookupSequence'", 2) end
+			if real[self] == nil then return end
+			searches = searches + 1
+			local list, found = lists[real[self]], {}
+			if not list then return 0, 0 end -- not loaded
+			name = tostring(name):lower()
+			for i, animation in ipairs(list) do if animation[1]:lower() == name then return i - 1, i - 1 + pose end end
+			for i, animation in ipairs(list) do if animation[2] and animation[2]:lower() == name then found[#found + 1] = i - 1 end end
+			if #found == 0 then return -1, 0 end
+			picks = picks + 1
+			local id = found[picks % #found + 1]
+			return id, id + pose
+		end
+		game = ENT.LookupSequence
+	end
+
+	local names = { "ref", "idle_all", "IDLE_ALL", "walk_all", "sit", "idle_angry", "missing", "ACT_IDLE", "ACT_WALK", "act_sit", 12 }
+	local function behaviour(realm, load)
+		newAnimations(realm)
+		load()
+		local log = {}
+		local function see(ent)
+			for _ = 1, 3 do
+				for _, name in ipairs(names) do
+					pose = pose + 0.25 -- the duration depends on the pose
+					local id, duration = ent:LookupSequence(name)
+					log[#log + 1] = name .. " " .. tostring(id) .. " " .. tostring(duration)
+				end
+			end
+		end
+		for _, class in ipairs({ "Entity", "Player", "Weapon", "NPC", "NextBot" }) do
+			local ent = newEntity(class)
+			see(ent) -- no model, no animation
+			for _, name in ipairs({ "man", "woman", "not loaded", "man" }) do
+				ent:SetModel(name)
+				see(ent)
+			end
+			real[ent] = "woman" see(ent) -- the engine does not use what GetModel tells
+			real[ent] = "error" see(ent)
+			real[ent] = "man" see(ent)
+			model[ent] = nil see(ent)
+			model[ent], real[ent] = "man", nil see(ent) -- a model, but no animation
+		end
+		return log
+	end
+	for _, realm in ipairs({ "server", "client" }) do
+		local expected = behaviour(realm, function() end)
+		equal(#expected, 5 * 10 * 3 * #names)
+		for title, load in pairs({ once = function() dofile("1_meta.lua") end, twice = function() dofile("1_meta.lua") dofile("1_meta.lua") end }) do
+			for i, line in ipairs(behaviour(realm, load)) do equal(line, expected[i], realm .. ", loaded " .. title .. ", line " .. i) end
+		end
+	end
+
+	-- One search for each name of a model
+	newAnimations("server")
+	dofile("1_meta.lua")
+	local first, second = newEntity("Player"), newEntity("Entity")
+	first:SetModel("man") second:SetModel("man")
+	local function count(ent, name, expected)
+		searches = 0
+		for _ = 1, 5 do ent:LookupSequence(name) end
+		equal(searches, expected, "searches of " .. name)
+	end
+	count(first, "sit", 1) count(second, "sit", 0) count(second, "walk_all", 1) count(first, "ref", 1)
+	count(first, "missing", 5) count(first, "ACT_WALK", 5)
+	second:SetModel("woman")
+	count(second, "sit", 1) count(first, "sit", 0)
+
+	-- A model that comes later, first replaced by the error one
+	local late = newEntity("Entity")
+	late:SetModel("late")
+	real[late] = "error"
+	equal(late:LookupSequence("sit"), -1) equal(late:LookupSequence("idle_all"), 0)
+	real[late] = "woman"
+	count(late, "idle_all", 1)
+	equal(late:LookupSequence("sit"), 1, "after the load") equal(late:LookupSequence("idle_all"), 2, "after the load")
+
+	equal(pcall(first.LookupSequence, NULL, "sit"), false) equal(pcall(first.LookupSequence, first, nil), false)
+
+	newAnimations("server", true)
+	dofile("1_meta.lua")
+	equal(FindMetaTable("Entity").LookupSequence, game, "Lemni SRCDS keeps its own LookupSequence")
+end
+
 function tests.mouth()
 	newGame("client")
 	local speaking, moved = {}, ""
