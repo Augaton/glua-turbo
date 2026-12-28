@@ -33,9 +33,11 @@ function table.Random( tbl, issequential )
 	for _ in next, tbl do count = count + 1 end
 	if count == 0 then return end
 
-	local key
-	for _ = 1, math_random(1, count) do key = next(tbl, key) end
-	return tbl[key], key
+	local left = math_random(1, count)
+	for key, value in next, tbl do
+		left = left - 1
+		if left == 0 then return value, key end
+	end
 end
 
 if SERVER then
