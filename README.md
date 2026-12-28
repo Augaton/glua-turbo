@@ -5,7 +5,7 @@ Garrysmod: SpeedUp Your server!
 
 | File | Where to put it |
 |:---|:---|
-| `1_meta.lua`, `2_random_patches.lua`, `3_glua_ext.lua`, `4_net.lua` | `garrysmod/lua/autorun/` (server and clients) |
+| `0_jit.lua`, `1_meta.lua`, `2_random_patches.lua`, `3_glua_ext.lua`, `4_net.lua` | `garrysmod/lua/autorun/` (server and clients) |
 | `derma_convar_fix.lua` | `garrysmod/lua/autorun/client/` |
 | `hook_v2.lua` or `hook.lua` | `garrysmod/lua/includes/modules/hook.lua`, in place of the original |
 
@@ -28,9 +28,24 @@ Time of `hook.Run` on a real server with one bot, for 8 events in turn, in nanos
 
 With 4 hooks, `hook.lua` took some 170 ns in one start out of three. To measure your own server, see the top of `tests/bench_hooks.lua`.
 
+# The limits of LuaJIT
+
+By default, LuaJIT keeps 1000 traces (pieces of compiled code). When it needs more, it throws all of them away and starts again. `0_jit.lua` raises the limit to 32000.
+
+Time of a call when many functions with a loop of their own are used in turn, in nanoseconds, measured outside the game:
+
+| Functions | 300 | 1000 | 3000 |
+|:---|---:|---:|---:|
+| Default, 32-bit | 9483 | 8408 | 8264 |
+| `0_jit.lua`, 32-bit | 507 | 812 | 1222 |
+| Default, 64-bit | 11500 | 10392 | 8352 |
+| `0_jit.lua`, 64-bit | 1040 | 1704 | 1378 |
+
+These functions only do Lua. Expect less on a real server, where the calls to the engine interrupt the traces. To see if yours reaches the default limit, run `tests/bench_jit.lua` with players, without `0_jit.lua` and then with it: it counts how often the compiled code is thrown away during a minute.
+
 # With Rusty SRCDS or Lemni SRCDS
 
-The scripts work there. The parts that the server already does natively turn themselves off (entity tables, types, `net.WriteType`, `Player:SetPos`).
+The scripts work there. The parts that the server already does natively turn themselves off (limits of LuaJIT, entity tables, `Entity:IsPlayer` and the like, `net.WriteType`, `net.WriteTable`, `string.Trim`, `Player:SetPos`).
 
 The server compiles the hook libraries it recognizes. It knows the `hook.lua` of the main branch of Garry's Mod, but up to version 1.3.1 neither the one of the x86-64 branch nor the current one of ULib:
 

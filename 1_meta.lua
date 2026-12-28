@@ -2,42 +2,8 @@
 -- entity tables would only be one more thing that can get out of date.
 if lemni then return end
 
-do
-	local getmetatable = getmetatable
-
-	-- Basic types have no metatable by default. Giving them one lets getmetatable tell them
-	-- apart, and unlike the original functions it does not leave the code compiled by LuaJIT.
-	local function basicMeta(value, name)
-		local meta = debug.getmetatable(value)
-		if not meta then
-			meta = { MetaName = name, MetaID = TypeID(value) }
-			debug.setmetatable(value, meta)
-		end
-		return meta
-	end
-
-	local STRING = basicMeta("", "string")
-	local NUMBER = basicMeta(0, "number")
-	local FUNCTION = basicMeta(function() end, "function")
-	local BOOLEAN = basicMeta(true, "boolean")
-	local THREAD = basicMeta(coroutine.create(function() end), "thread")
-
-	function isstring(val) return getmetatable(val) == STRING end
-	function isnumber(val) return getmetatable(val) == NUMBER end
-	function isfunction(val) return getmetatable(val) == FUNCTION end
-	function isbool(val) return getmetatable(val) == BOOLEAN end
-	function iscoroutine(val) return getmetatable(val) == THREAD end
-
-	for name, global in pairs({
-		Vector = "isvector", Angle = "isangle", VMatrix = "ismatrix", Panel = "ispanel"
-	}) do
-		local meta = FindMetaTable(name)
-		-- There are no panels on the server: nil would match every table without a metatable
-		if meta then
-			_G[global] = function(val) return getmetatable(val) == meta end
-		end
-	end
-end
+-- The game has isstring, isnumber... but nothing for coroutines
+function iscoroutine(val) return type(val) == "thread" end
 
 do
 	local ENT, PLY = FindMetaTable("Entity"), FindMetaTable("Player")

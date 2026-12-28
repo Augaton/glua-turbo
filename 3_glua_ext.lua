@@ -7,56 +7,6 @@ local NPC = R.NPC
 local PLAYER = R.Player
 local PHYS = R.PhysObj
 
--- type and TypeID are calls to the engine, except on Lemni SRCDS and Rusty SRCDS where they are compiled Lua
-if not lemni then
-	local getmetatable = getmetatable
-	local typeNames, typeIDs = {}, {}
-
-	local function register(meta, name, id)
-		-- Some of them only exist on the client, or if 1_meta.lua is there
-		if meta then typeNames[meta], typeIDs[meta] = name, id end
-	end
-
-	register(debug.getmetatable(""), 'string', TYPE_STRING)
-	register(debug.getmetatable(0), 'number', TYPE_NUMBER)
-	register(debug.getmetatable(false), 'boolean', TYPE_BOOL)
-	register(debug.getmetatable(function() end), 'function', TYPE_FUNCTION)
-	register(debug.getmetatable(coroutine.create(function() end)), 'thread', TYPE_THREAD)
-	register(R.Vector, 'Vector', TYPE_VECTOR)
-	register(R.Angle, 'Angle', TYPE_ANGLE)
-	register(R.VMatrix, 'VMatrix', TYPE_MATRIX)
-	register(PLAYER, 'Player', TYPE_ENTITY)
-	register(ENTITY, 'Entity', TYPE_ENTITY)
-	register(WEAPON, 'Weapon', TYPE_ENTITY)
-	register(NPC, 'NPC', TYPE_ENTITY)
-	register(R.Vehicle, 'Vehicle', TYPE_ENTITY)
-	register(R.CSEnt, 'CSEnt', TYPE_ENTITY)
-	register(R.Color, 'table', TYPE_TABLE) -- like the original: TYPE_COLOR is only for net.WriteType
-	register(PHYS, 'PhysObj', TYPE_PHYSOBJ)
-	register(R.IMaterial, 'IMaterial', TYPE_MATERIAL)
-	register(R.IMesh, 'IMesh', TYPE_IMESH)
-	register(R.Panel, 'Panel', TYPE_PANEL)
-	register(R.CTakeDamageInfo, 'CTakeDamageInfo', TYPE_DAMAGEINFO)
-	register(R.CEffectData, 'CEffectData', TYPE_EFFECTDATA)
-	register(R.CMoveData, 'CMoveData', TYPE_MOVEDATA)
-	register(R.CUserCmd, 'CUserCmd', TYPE_USERCMD)
-	register(R.ConVar, 'ConVar', TYPE_CONVAR)
-
-	oldType = oldType or type
-	oldTypeID = oldTypeID or TypeID
-	local CType, CTypeID, TYPE_NIL = oldType, oldTypeID, TYPE_NIL
-
-	function type(object)
-		if object == nil then return 'nil' end
-		return typeNames[getmetatable(object)] or CType(object)
-	end
-
-	function TypeID(object)
-		if object == nil then return TYPE_NIL end
-		return typeIDs[getmetatable(object)] or CTypeID(object)
-	end
-end
-
 ---- 1 000 000
 -- table.remove:
         -- sum = 12.332
@@ -86,58 +36,46 @@ function table.Remove(tbl, index)
 end
 
 do
-	local strSub = string.sub
-	-- string.GetPathFromFilename = function(path)
-		-- local i = #path
-		-- ::iter::
-		-- local c = strSub( path, i, i )
-		-- if ( c == "/" or c == "\\" ) then return strSub( path, 1, i ) end
-		-- i = i - 1
-		-- if i > 0 then goto iter end
-		-- return path
-	-- end
+	local strSub, strFind, strMatch = string.sub, string.find, string.match
 
--- string.Explode:
-        -- sum = 2.867
-        -- avg = 0.02867
-        -- median = 0.027500000000003
--- string.SplitString:
-        -- sum = 0.69100000000003
-        -- avg = 0.0069100000000003
-        -- median = 0.0059999999999718
-	local strLen, strFind = string.len, string.find
+	-- Like string.Explode, but without an empty string at the end
 	string.SplitString = function(separator, str)
+		if separator == "" then return { str } end
+
 		local results = {}
 		local index, lastPos = 1, 1
-		local i, iMax = 1, strLen(str)
-		local lastArg
-
-		if strLen(separator) > 1 then
-			-- The loop below only compares one character
-			local first, last = strFind(str, separator, 1, true)
-			while first do
-				results[index] = strSub(str, lastPos, first - 1)
-				index, lastPos = index + 1, last + 1
-				first, last = strFind(str, separator, lastPos, true)
-			end
-		else
-			::iter::
-			if strSub(str, i, i) == separator then
-				lastArg = strSub(str, lastPos, i - 1)
-				-- #lastArg > 0 then
-					results[index] = lastArg
-					index = index + 1
-				-- end
-				lastPos = i + 1
-			end
-			i = i + 1
-			if i <= iMax then goto iter end
+		local first, last = strFind(str, separator, 1, true)
+		while first do
+			results[index] = strSub(str, lastPos, first - 1)
+			index, lastPos = index + 1, last + 1
+			first, last = strFind(str, separator, lastPos, true)
 		end
 
-		lastArg = strSub(str, lastPos)
+		local lastArg = strSub(str, lastPos)
 		if lastArg ~= "" then results[index] = lastArg end
 
 		return results
+	end
+
+	-- The original looks for the end of the string again after each character.
+	-- Lemni SRCDS and Rusty SRCDS have their own.
+	if not lemni then
+		local Trim = string.Trim
+
+		function string.Trim(str, char)
+			if char then return Trim(str, char) end
+
+			local first = strFind(str, "%S")
+			return first and strMatch(str, ".*%S", first) or ""
+		end
+	end
+
+	-- The original always cuts the string into a table, even if there is nothing to replace
+	local Replace = string.Replace
+
+	function string.Replace(str, tofind, toreplace)
+		if tofind and tofind ~= "" and not strFind(str, tofind, 1, true) then return tostring(str) end
+		return Replace(str, tofind, toreplace)
 	end
 end
 

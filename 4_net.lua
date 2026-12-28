@@ -1,13 +1,14 @@
 -- Lemni SRCDS and Rusty SRCDS are as fast with the original functions
 if not lemni then
 	local IsColor, TypeID, type, error = IsColor, TypeID, type, error
-	local TYPE_COLOR = TYPE_COLOR or 255
+	local istable, pairs = istable, pairs
+	local TYPE_COLOR, TYPE_TABLE, TYPE_NIL = TYPE_COLOR or 255, TYPE_TABLE, TYPE_NIL
 	local WriteUInt, ReadUInt = net.WriteUInt, net.ReadUInt
 
 	-- Same format as the original functions, without their wrappers.
 	-- net.WriteVars and net.ReadVars are left alone, as addons may add their own types to them.
 	local writers = {
-		[TYPE_STRING] = net.WriteString, [TYPE_NUMBER] = net.WriteDouble, [TYPE_TABLE] = net.WriteTable,
+		[TYPE_STRING] = net.WriteString, [TYPE_NUMBER] = net.WriteDouble,
 		[TYPE_BOOL] = net.WriteBool, [TYPE_ENTITY] = net.WriteEntity, [TYPE_VECTOR] = net.WriteVector,
 		[TYPE_ANGLE] = net.WriteAngle, [TYPE_MATRIX] = net.WriteMatrix, [TYPE_COLOR] = net.WriteColor,
 		[TYPE_NIL] = function() end
@@ -20,10 +21,10 @@ if not lemni then
 		[TYPE_NIL] = function() end
 	}
 
-	function net.WriteType(value)
+	local function writeTyped(value, writeTable)
 		local typeid = IsColor(value) and TYPE_COLOR or TypeID(value)
 
-		local write = writers[typeid]
+		local write = typeid == TYPE_TABLE and writeTable or writers[typeid]
 		if write then
 			WriteUInt(typeid, 8)
 			return write(value)
@@ -34,6 +35,50 @@ if not lemni then
 
 		error("net.WriteType: Couldn't write " .. type(value) .. " (type " .. typeid .. ")")
 	end
+
+	local function WriteType(value) return writeTyped(value) end
+	net.WriteType = WriteType
+
+	local function isCyclic(tab, parents)
+		if parents[tab] then return true end
+		parents[tab] = true
+
+		for k, v in pairs(tab) do
+			if istable(k) and isCyclic(k, parents) or istable(v) and isCyclic(v, parents) then return true end
+		end
+
+		parents[tab] = nil
+		return false
+	end
+
+	local function writeTable(tab, seq)
+		if seq then
+			local length = #tab
+			WriteUInt(length, 32)
+			for i = 1, length do writeTyped(tab[i], writeTable) end
+			return
+		end
+
+		for k, v in pairs(tab) do
+			writeTyped(k, writeTable)
+			writeTyped(v, writeTable)
+		end
+		WriteUInt(TYPE_NIL, 8) -- end of the table
+	end
+
+	-- The original looks for cycles in the whole table, then again in each of the tables inside
+	local originalWriteTable = net.WriteTable
+
+	function net.WriteTable(tab, seq)
+		-- An addon has its own format, which its net.ReadType expects inside tables too
+		if net.WriteType ~= WriteType then return originalWriteTable(tab, seq) end
+
+		if isCyclic(tab, {}) then
+			error("net.WriteTable: Cyclic table detected. Cannot write tables with cyclic references.", 2)
+		end
+		writeTable(tab, seq)
+	end
+	writers[TYPE_TABLE] = net.WriteTable
 
 	function net.ReadType(typeid)
 		typeid = typeid or ReadUInt(8)
