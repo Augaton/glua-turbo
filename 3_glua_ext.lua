@@ -90,6 +90,8 @@ do
 			-- avg = 0.858
 			-- median = 0.858
 
+	local GetPos, DistToSqr = ENTITY.GetPos, R.Vector.DistToSqr
+
 	function util.BlastDamageSqr(inflictor, attacker, damageOrigin, damageRadius, damage)
 		if damage == 0 then return end
 
@@ -97,9 +99,8 @@ do
 		local ply = NULL
 		local dmg = 0
 
-		-- Not shared by the calls: the damage of an explosion can start another one
-		local trace = {}
-		local traceData = {start = damageOrigin, output = trace, filter = {inflictor}}
+		-- Only made if a player is near. Not shared by the calls: the damage of an explosion can start another one
+		local trace, traceData
 
 		local sqr = damageRadius * damageRadius
 		local dist = 0
@@ -108,12 +109,16 @@ do
 			ply = players[i]
 
 			if ply then
-				dist = ply:GetPos():DistToSqr(damageOrigin)
+				dist = DistToSqr(GetPos(ply), damageOrigin)
 
 				if dist == 0 or dist <= sqr then
 					dmg = dist == 0 and damage or 0
 
 					if dmg == 0 then
+						if not trace then
+							trace = {}
+							traceData = {start = damageOrigin, output = trace, filter = {inflictor}}
+						end
 						traceData.filter[2] = ply
 						traceData.endpos = ply:NearestPoint(damageOrigin)
 						util.TraceLine(traceData)

@@ -98,28 +98,30 @@ do
 	-- Keep the number, then only ask the engine if it still has this name. It may not: GetModel does not always give
 	-- the model that is really used, and for an activity like ACT_IDLE the engine picks an animation at random.
 	-- Names that are not found are not kept: the model may not be loaded yet.
+	-- The checks take as long as a search among 15 animations: only do this for the names that were found further once.
 	CEntityLookupSequence = CEntityLookupSequence or ENT.LookupSequence
 	local CLookupSequence, GetModel = CEntityLookupSequence, ENT.GetModel
 	local GetSequenceName, SequenceDuration = ENT.GetSequenceName, ENT.SequenceDuration
-	local lower, sequences = string.lower, {}
+	local lower, sequences, far = string.lower, {}, {}
 
 	function ENT:LookupSequence(name)
-		local model = GetModel(self)
-		local known = sequences[model]
-		local id = known and known[name]
-		if id then
-			local label = GetSequenceName(self, id)
-			if label == name or lower(label) == lower(name) then return id, SequenceDuration(self, id) end
+		if far[name] then
+			local known = sequences[GetModel(self)]
+			local id = known and known[name]
+			if id then
+				local label = GetSequenceName(self, id)
+				if label == name or lower(label) == lower(name) then return id, SequenceDuration(self, id) end
+			end
 		end
 
-		local duration
-		id, duration = CLookupSequence(self, name)
-		if model and id and id >= 0 then
-			if not known then
-				known = {}
-				sequences[model] = known
+		local id, duration = CLookupSequence(self, name)
+		if id and id > 15 then
+			far[name] = true
+			local model = GetModel(self)
+			if model then
+				sequences[model] = sequences[model] or {}
+				sequences[model][name] = id
 			end
-			known[name] = id
 		end
 		return id, duration
 	end

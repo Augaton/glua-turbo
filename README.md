@@ -66,22 +66,22 @@ Time of one call on a real server with 4 bots, in nanoseconds (medians of 18 sta
 | `Entity:IsNPC` | 39 | 32 | 39 | 36 |
 | `Entity:IsWeapon` | 39 | 33 | 39 | 36 |
 | `Entity:IsNextBot` | 37 | 31 | 41 | 36 |
-| `Entity:LookupSequence`, number 8 | 292 | 372 | 266 | 404 |
-| `Entity:LookupSequence`, number 100 | 1320 | 372 | 1280 | 401 |
-| `Entity:LookupSequence`, number 387 | 4480 | 402 | 4720 | 434 |
-| `Entity:LookupSequence`, unknown name | 9820 | 9970 | 10400 | 10600 |
+| `Entity:LookupSequence`, number 8 | 292 | 310 | 266 | 292 |
+| `Entity:LookupSequence`, number 100 | 1320 | 372 | 1280 | 402 |
+| `Entity:LookupSequence`, number 387 | 4480 | 402 | 4720 | 428 |
+| `Entity:LookupSequence`, unknown name | 9820 | 9710 | 10400 | 10300 |
 | `Player:UserID` | 76 | 44 | 76 | 42 |
 | `Player:SteamID` | 93 | 43 | 104 | 44 |
 | `Player:SteamID64` | 483 | 42 | 214 | 42 |
 | `Player:SetPos` | 23200 | 21600 | 12500 | 14300 |
-| `Player:LagCompensation`, on and off | 140 | 338 | 154 | 239 |
+| `Player:LagCompensation`, on and off | 140 | 215 | 154 | 208 |
 | `Player:GetEyeTrace` | 7620 | 7700 | 8210 | 6940 |
 | `Player:GetEyeTraceNoCursor` | 8380 | 7580 | 7490 | 8060 |
 | An entity spawned, then removed | 18800 | 19200 | 15300 | 15400 |
 | A weapon given, then removed | 330000 | 303000 | 283000 | 266000 |
 | `weapons.Get` | 23100 | 16200 | 20400 | 16500 |
-| `util.BlastDamage` / `util.BlastDamageSqr`, nobody near | 803 | 1310 | 460 | 1500 |
-| `util.BlastDamage` / `util.BlastDamageSqr`, a player near | 23000 | 10400 | 16300 | 9030 |
+| `util.BlastDamage` / `util.BlastDamageSqr`, nobody near | 803 | 712 | 460 | 900 |
+| `util.BlastDamage` / `util.BlastDamageSqr`, a player near | 23000 | 8400 | 16300 | 7530 |
 | `player.GetAll` / `player.All` | 445 | 56 | 434 | 52 |
 | `player.GetCount` / `player.Count` | 131 | 29 | 109 | 28 |
 | `ents.GetAll` / `ents.All` | 16600 | 24 | 13000 | 24 |
@@ -102,14 +102,15 @@ Time of one call on a real server with 4 bots, in nanoseconds (medians of 18 sta
 | `net.WriteType`, a color | 488 | 447 | 295 | 295 |
 | `net.WriteTable`, 9 values in 4 tables | 6680 | 3830 | 4900 | 2890 |
 | `net.WriteTable`, a list of 50 numbers | 10100 | 7550 | 6980 | 5510 |
-| `net.WriteString` / `net.WriteSteamID64` | 219 | 548 | 210 | 483 |
+| `net.WriteString` / `net.WriteSteamID64` | 219 | 439 | 210 | 353 |
 | `Entity:GetPos` (not changed) | 152 | 152 | 164 | 191 |
 
 - This is for code that LuaJIT does not compile, as when there is a call to the engine next to it. In a loop that it does compile, most of the times of glua-turbo that are under 100 here become 1 or less, but not the original ones that call the engine.
 - `field` is a value of the table of the entity, `missing` a name that has no value, and `GetPos` only finds the function, without calling it.
 - The times above 5000 change by 5 to 25 % from one start to another: small differences there mean nothing. `Player:SetPos` changes even more: compared in the same start, glua-turbo adds 250 to 300 nanoseconds to it. `Entity:GetPos` is the same function in both cases, so its difference is chance. `string.SplitString` takes as long as `string.Explode` when both are compared in the same start.
 - On the 32-bit version, `weapon.field` and `weapon.missing` take either about 35 or about 80 with glua-turbo, depending on the start.
-- Some calls are slower than the original: finding a function of an entity through a weapon, by a few nanoseconds, `Entity(1)`, `Entity:LookupSequence` for the first 15 to 20 animations of a model, `Player:LagCompensation`, and `util.BlastDamageSqr` when nobody is near. `net.WriteSteamID64` takes more time than `net.WriteString`, but sends 41 bits instead of 144.
+- Some calls are slower than the original: finding a function of an entity through a weapon, by a few nanoseconds, `Entity(1)`, `Entity:LookupSequence` for the first 15 animations of a model, by about 20 nanoseconds, and `Player:LagCompensation`. `net.WriteSteamID64` takes more time than `net.WriteString`, but sends 41 bits instead of 144.
+- `util.BlastDamageSqr` takes about 150 nanoseconds more for each player on the server: with 28 players and nothing near, 4600 against 440 to 780 for `util.BlastDamage`. With objects near, the original takes much longer, as it also damages them: about 300000 with 80 objects.
 - Not measured: the functions that read a net message, and everything on the client.
 
 To measure your own server, see the top of `tests/bench_calls.lua`.

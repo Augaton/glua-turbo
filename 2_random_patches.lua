@@ -215,16 +215,22 @@ do
 	local playerMeta = FindMetaTable("Player")
 	local TickCount = engine.TickCount
 	CPlayerLagC = CPlayerLagC or playerMeta.LagCompensation
+	local CLagCompensation = CPlayerLagC
+	local started = setmetatable({}, { __mode = "k" })
 	function playerMeta:LagCompensation(bool)
-		-- A session never outlives its tick: if an error skipped the end of the last one, the player
-		-- must not stay without lag compensation until they leave
-		local tick = TickCount()
-		if (bool and self.lagCompensationTick == tick) then
+		if (not bool) then
+			started[self] = nil
+			CLagCompensation(self, bool)
 			return
 		end
 
-		self.lagCompensationTick = bool and tick or nil
-		CPlayerLagC(self, bool)
+		-- A session never outlives its tick: if an error skipped the end of the last one, the player
+		-- must not stay without lag compensation until they leave
+		local tick = TickCount()
+		if (started[self] == tick) then return end
+
+		CLagCompensation(self, bool)
+		started[self] = tick
 	end
 end
 

@@ -420,6 +420,8 @@ function tests.entity_animations()
 		woman = { { "ref" }, { "sit", "ACT_SIT" }, { "idle_all", "ACT_IDLE" }, { "walk_all", "ACT_WALK" } },
 		error = { { "idle_all" } },
 	}
+	-- Only the numbers above 15 are kept
+	for _, list in pairs(lists) do for i = 0, 19 do table.insert(list, i + 1, { "first" .. i }) end end
 	-- model: what GetModel tells. real: what the engine uses, nothing for an entity without animations.
 	local model, real, pose, searches, picks, game
 	local function newAnimations(realm, isLemni)
@@ -449,7 +451,7 @@ function tests.entity_animations()
 		game = ENT.LookupSequence
 	end
 
-	local names = { "ref", "idle_all", "IDLE_ALL", "walk_all", "sit", "idle_angry", "missing", "ACT_IDLE", "ACT_WALK", "act_sit", 12 }
+	local names = { "ref", "idle_all", "IDLE_ALL", "walk_all", "sit", "idle_angry", "missing", "ACT_IDLE", "ACT_WALK", "act_sit", 12, "first3", "FIRST17" }
 	local function behaviour(realm, load)
 		newAnimations(realm)
 		load()
@@ -498,6 +500,7 @@ function tests.entity_animations()
 	end
 	count(first, "sit", 1) count(second, "sit", 0) count(second, "walk_all", 1) count(first, "ref", 1)
 	count(first, "missing", 5) count(first, "ACT_WALK", 5)
+	count(first, "first3", 5) count(first, "first15", 5) count(first, "first16", 1)
 	second:SetModel("woman")
 	count(second, "sit", 1) count(first, "sit", 0)
 
@@ -505,10 +508,10 @@ function tests.entity_animations()
 	local late = newEntity("Entity")
 	late:SetModel("late")
 	real[late] = "error"
-	equal(late:LookupSequence("sit"), -1) equal(late:LookupSequence("idle_all"), 0)
+	equal(late:LookupSequence("sit"), -1) equal(late:LookupSequence("idle_all"), 20)
 	real[late] = "woman"
 	count(late, "idle_all", 1)
-	equal(late:LookupSequence("sit"), 1, "after the load") equal(late:LookupSequence("idle_all"), 2, "after the load")
+	equal(late:LookupSequence("sit"), 21, "after the load") equal(late:LookupSequence("idle_all"), 22, "after the load")
 
 	equal(pcall(first.LookupSequence, NULL, "sit"), false) equal(pcall(first.LookupSequence, first, nil), false)
 
@@ -750,6 +753,10 @@ function tests.movement()
 	tick = tick + 1 -- an error skipped the end
 	ply:LagCompensation(true)
 	equal(engine_calls["lag start"], 2)
+	newEntity("Player"):LagCompensation(true)
+	equal(engine_calls["lag start"], 3, "another player")
+	ply:LagCompensation(false) ply:LagCompensation(true)
+	equal(engine_calls["lag end"], 1) equal(engine_calls["lag start"], 4, "started again in the same tick")
 
 	-- With a parent, like a vehicle, SetPos is relative to it and GetPos is not
 	newGame("server")
@@ -805,7 +812,10 @@ function tests.net()
 	for _, id in ipairs({ "76561198000000001", "76561197960265728", "90071996842377216", "76561000000000007" }) do
 		net.Clear() net.WriteSteamID64(id) equal(net.ReadSteamID64(), id)
 	end
-	for _, bad in ipairs({ "", "0", "BOT", "7656119800000000x" }) do equal(pcall(net.WriteSteamID64, bad), false) end
+	for _, bad in ipairs({ "", "0", "BOT", "7656119800000000x", "7656119800000000", "765611980000000001", "76561 98000000001", "-6561198000000001", "76561198000000001\n", 5, false }) do
+		equal(pcall(net.WriteSteamID64, bad), false, "not a SteamID64")
+	end
+	equal(pcall(net.WriteSteamID64), false)
 
 	net.WriteVars, net.ReadVars = { [77] = function(id, v) net.WriteUInt(id, 8) net.WriteString(v) end }, { [77] = function() return net.ReadString() end }
 	TypeID = nil
@@ -1146,6 +1156,9 @@ function tests.blast_damage()
 	function vector:DistToSqr(other) return (self.x - other.x) ^ 2 end
 	function vector:Distance(other) return math.abs(self.x - other.x) end
 	vector_up, DMG_BLAST = at(0), 64
+	debug.getregistry().Vector = vector
+	local ENT = FindMetaTable("Entity")
+	function ENT:NearestPoint() return self:GetPos() end
 
 	-- As in the game, there is only one CTakeDamageInfo
 	local info = {}
@@ -1157,13 +1170,13 @@ function tests.blast_damage()
 
 	local log, players = {}, {}
 	local function add(name, x, onDamage)
-		players[#players + 1] = {
-			GetPos = function() return at(x) end, NearestPoint = function() return at(x) end,
-			TakeDamageInfo = function(self, dmg)
-				log[#log + 1] = table.concat({ name, dmg.Damage, dmg.Inflictor, dmg.Attacker, dmg.DamagePosition.x, self.trace }, " ")
-				if onDamage then onDamage(dmg) end
-			end
-		}
+		local ply = newEntity("Player")
+		ply:SetPos(at(x))
+		function ply:TakeDamageInfo(dmg)
+			log[#log + 1] = table.concat({ name, dmg.Damage, dmg.Inflictor, dmg.Attacker, dmg.DamagePosition.x, self.trace }, " ")
+			if onDamage then onDamage(dmg) end
+		end
+		players[#players + 1] = ply
 	end
 	player.Iterator = function() return ipairs(players), players end
 

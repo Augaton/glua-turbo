@@ -92,23 +92,24 @@ end
 
 -- SteamID64
 do
-	-- 41 bits instead of the 144 of net.WriteString, but it takes about 0.3 us longer: see the README
+	-- 41 bits instead of the 144 of net.WriteString, but it takes a bit longer: see the README
 	-- Numbers are only exact up to 2^53, so the 17 digits are sent as 5 + 12
 	local mask = 0x100000000
+	local strFind, strLen, strSub, tonumber = string.find, string.len, string.sub, tonumber
 
 	function net.WriteSteamID64(steamid64)
-		local prefix, part = string.match(steamid64 or "", "^(%d%d%d%d%d)(%d%d%d%d%d%d%d%d%d%d%d%d)$")
-		if not prefix then
+		if not strFind(steamid64 or "", "^%d+$") or strLen(steamid64) ~= 17 then
 			error("net.WriteSteamID64: not a SteamID64: " .. tostring(steamid64), 2)
 		end
 
-		prefix, part = tonumber(prefix), tonumber(part)
-		local is_special = prefix ~= 76561
+		local prefix, part = strSub(steamid64, 1, 5), tonumber(strSub(steamid64, 6))
+		local low = part % mask
+		local is_special = prefix ~= "76561"
 
-		net.WriteUInt(part % mask, 32)
+		net.WriteUInt(low, 32)
 		net.WriteBool(is_special)
-		net.WriteUInt(math.floor(part / mask), is_special and 10 or 8)
-		if is_special then net.WriteUInt(prefix, 17) end
+		net.WriteUInt((part - low) / mask, is_special and 10 or 8)
+		if is_special then net.WriteUInt(tonumber(prefix), 17) end
 	end
 
 	function net.ReadSteamID64()
