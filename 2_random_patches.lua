@@ -171,12 +171,13 @@ if SERVER then
 	-- made in between, by a hook of the movement, is lost. Do it again at the end of the movement.
 	-- Lemni SRCDS and Rusty SRCDS already take care of it.
 	if not lemni then
-		local CEntitySetPos, TickCount = ENTITY.SetPos, engine.TickCount
-		local positions, ticks = {}, {}
+		local CEntitySetPos, GetPos, GetParent, TickCount = ENTITY.SetPos, ENTITY.GetPos, ENTITY.GetParent, engine.TickCount
+		local positions, ticks, origins = {}, {}, {}
 
 		FindMetaTable('Player').SetPos = function(ply, pos)
 			CEntitySetPos(ply, pos)
-			positions[ply], ticks[ply] = Vector(pos), TickCount()
+			-- Not pos, which is relative to the parent of the player if there is one
+			positions[ply], ticks[ply] = GetPos(ply), TickCount()
 		end
 
 		-- An older one was not made during this movement, and the player may have moved since
@@ -190,18 +191,21 @@ if SERVER then
 		end
 
 		hook.Add('FinishMove', addonName .. ' - SetPos Fix', function(ply, mv)
-			local pos = takePosition(ply)
-			if pos then mv:SetOrigin(pos) end
+			-- Where the player is now: something else may have moved them since the SetPos
+			if takePosition(ply) then mv:SetOrigin(GetPos(ply)) end
+			origins[ply] = mv:GetOrigin()
 		end)
 
 		-- For a SetPos made by another hook of FinishMove, after the one above
 		hook.Add('PlayerPostThink', addonName .. ' - SetPos Fix', function(ply)
 			local pos = takePosition(ply)
-			if pos then CEntitySetPos(ply, pos) end
+			-- Only if they are where the movement left them, or this SetPos was not lost: another hook of PlayerPostThink
+			-- made it. A player in a vehicle, or with another parent, follows it.
+			if pos and GetPos(ply) == origins[ply] and not GetParent(ply):IsValid() then CEntitySetPos(ply, pos) end
 		end)
 
 		hook.Add("PlayerDisconnected", addonName .. ' - SetPos Fix', function(ply)
-			positions[ply], ticks[ply] = nil, nil
+			positions[ply], ticks[ply], origins[ply] = nil, nil, nil
 		end)
 	end
 end

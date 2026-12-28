@@ -56,6 +56,7 @@ local function newGame(realm, hookFile, isLemni)
 	function ENT:GetOwner() return owners[self] end
 	function ENT:GetPos() return positions[self] end
 	function ENT:SetPos(pos) positions[self] = pos end
+	function ENT:GetParent() return NULL end
 	function registry.Player:LagCompensation(on) count(on and "lag start" or "lag end") end
 	for _, name in ipairs({ "IsPlayer", "IsWeapon", "IsNPC", "IsNextBot" }) do ENT[name] = function() count(name) end end
 	for _, name in ipairs({ "Entity", "Player", "Weapon", "NPC", "Vehicle", "NextBot" }) do
@@ -716,7 +717,7 @@ function tests.movement()
 	newGame("server")
 	dofile("2_random_patches.lua")
 	local ply, moved = newEntity("Player"), nil
-	local move = { SetOrigin = function(_, pos) moved = pos end }
+	local move = { SetOrigin = function(_, pos) moved = pos end, GetOrigin = function() return moved or 0 end }
 	ply:SetPos(10)
 	equal(ply:GetPos(), 10, "at once")
 	equal(hook.Run("FinishMove", ply, move), nil, "other hooks still run") equal(moved, 10, "again after the movement")
@@ -727,6 +728,11 @@ function tests.movement()
 	equal(moved, nil, "not in a later movement")
 
 	ply:SetPos(30)
+	FindMetaTable("Entity").SetPos(ply, 35)
+	hook.Run("PlayerPostThink", ply)
+	equal(ply:GetPos(), 35, "two moves in another hook of PlayerPostThink")
+
+	ply:SetPos(30)
 	FindMetaTable("Entity").SetPos(ply, 0) -- what the engine does at the end of the movement
 	hook.Run("PlayerPostThink", ply)
 	equal(ply:GetPos(), 30, "made by another hook of FinishMove")
@@ -734,11 +740,33 @@ function tests.movement()
 	hook.Run("PlayerPostThink", ply)
 	equal(ply:GetPos(), 0, "only once")
 
+	ply:SetPos(40)
+	FindMetaTable("Entity").SetPos(ply, 50)
+	hook.Run("FinishMove", ply, move)
+	equal(moved, 50, "moved by something else since the SetPos")
+
 	ply:LagCompensation(true) ply:LagCompensation(true)
 	equal(engine_calls["lag start"], 1)
 	tick = tick + 1 -- an error skipped the end
 	ply:LagCompensation(true)
 	equal(engine_calls["lag start"], 2)
+
+	-- With a parent, like a vehicle, SetPos is relative to it and GetPos is not
+	newGame("server")
+	local ENT, parent = FindMetaTable("Entity"), nil
+	local SetPos, moves = ENT.SetPos, 0
+	function ENT:GetParent() return parent or NULL end
+	function ENT:SetPos(pos) moves = moves + 1 SetPos(self, parent and parent:GetPos() + pos or pos) end
+	dofile("2_random_patches.lua")
+	local vehicle = newEntity("Vehicle")
+	ply, parent = newEntity("Player"), vehicle
+	SetPos(vehicle, 1000)
+	ply:SetPos(5)
+	hook.Run("FinishMove", ply, move)
+	equal(moved, 1005, "with a parent")
+	ply:SetPos(5) moves, moved = 0, 1005
+	hook.Run("PlayerPostThink", ply)
+	equal(moves, 0, "a player with a parent follows it") equal(ply:GetPos(), 1005)
 
 	newGame("server", nil, true)
 	dofile("2_random_patches.lua")
