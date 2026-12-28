@@ -40,11 +40,39 @@ do
 	})
 
 	local EntityTable, simple = EntityTable, timer.Simple
+	local classes = setmetatable({}, { __mode = "k" })
 
 	-- Weak keys are not enough, as most entity tables refer to their own entity
 	hook.Add("EntityRemoved", "CleanupEntityTableCache", function(ent)
-		simple(0, function() EntityTable[ent] = nil end)
+		simple(0, function() EntityTable[ent], classes[ent] = nil, nil end)
 	end)
+
+	-- The same for Entity.GetClass. Only on the server: the client is not known to have the final class at once.
+	if SERVER then
+		CEntityGetClass = CEntityGetClass or ENT.GetClass
+		CEntitySetKeyValue = CEntitySetKeyValue or ENT.SetKeyValue
+		local CGetClass, CSetKeyValue = CEntityGetClass, CEntitySetKeyValue
+
+		function ENT:GetClass()
+			local class = classes[self]
+			if class then return class end
+
+			class = CGetClass(self)
+			classes[self] = class
+			return class
+		end
+
+		-- Some entities change their class when they spawn, after this hook: dynamic_prop becomes prop_dynamic
+		hook.Add("OnEntityCreated", "CleanupEntityClassCache", function(ent)
+			simple(0, function() classes[ent] = nil end)
+		end)
+
+		-- ent:SetKeyValue("classname", "something else")
+		function ENT:SetKeyValue(key, value)
+			CSetKeyValue(self, key, value)
+			classes[self] = nil
+		end
+	end
 
 	function ENT:GetTable() return EntityTable[self] end
 

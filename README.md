@@ -45,7 +45,7 @@ These functions only do Lua. Expect less on a real server, where the calls to th
 
 # With Rusty SRCDS or Lemni SRCDS
 
-The scripts work there. The parts that the server already does natively turn themselves off (limits of LuaJIT, entity tables, `Entity:IsPlayer` and the like, `net.WriteType`, `net.WriteTable`, `string.Trim`, `Player:SetPos`).
+The scripts work there. The parts that the server already does natively turn themselves off (limits of LuaJIT, entity tables, `Entity:GetClass`, `Entity:IsPlayer` and the like, `net.WriteType`, `net.WriteTable`, `string.Trim`, `Player:SetPos`).
 
 The server compiles the hook libraries it recognizes. It knows the `hook.lua` of the main branch of Garry's Mod, but up to version 1.3.1 neither the one of the x86-64 branch nor the current one of ULib:
 

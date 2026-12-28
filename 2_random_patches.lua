@@ -278,6 +278,24 @@ if (CLIENT) then
 		end
 	end
 
+	-- At each frame, the original looks for 5 parts of the face of each player and moves them, even if the player
+	-- is silent. Once the mouth is closed, there is nothing to do until they speak.
+	hook.Add('PostGamemodeLoaded', addonName .. ' - Silent Players', function()
+		local move = GAMEMODE.MouthMoveAnimation
+		-- A gamemode may have its own animation
+		if not move or move ~= gamemode.Get('base').MouthMoveAnimation then return end
+
+		local isClosed = setmetatable({}, { __mode = 'k' })
+
+		function GAMEMODE:MouthMoveAnimation(ply)
+			local isSpeaking = ply:IsSpeaking()
+			if isClosed[ply] and not isSpeaking then return end
+
+			isClosed[ply] = not isSpeaking
+			return move(self, ply)
+		end
+	end)
+
 	-- The original creates a table for each call
 	do
 		local camStart = cam.Start

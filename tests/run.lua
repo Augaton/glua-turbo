@@ -173,6 +173,86 @@ function tests.entity_tables()
 	equal(rawget(EntityTable, weapon), nil, "cache")
 end
 
+function tests.entity_class()
+	local class, calls
+	-- Returns true if the function of the game is still there
+	local function newClasses(realm, isLemni)
+		newGame(realm, nil, isLemni)
+		class, calls = {}, 0
+		local ENT = FindMetaTable("Entity")
+		function ENT:GetClass() calls = calls + 1 return class[self] or error("Tried to use a NULL entity!") end
+		function ENT:SetKeyValue(key, value) if key:lower() == "classname" then class[self] = value end end
+		local GetClass = ENT.GetClass
+		dofile("1_meta.lua")
+		return ENT.GetClass == GetClass
+	end
+
+	equal(newClasses("server"), false)
+	local ents = { prop_physics = newEntity("Entity"), weapon_crowbar = newEntity("Weapon"), player = newEntity("Player") }
+	for name, ent in pairs(ents) do class[ent] = name end
+	for _ = 1, 5 do for name, ent in pairs(ents) do equal(ent:GetClass(), name) end end
+	equal(calls, 3, "calls to the engine")
+
+	local prop = newEntity("Entity")
+	class[prop] = "dynamic_prop"
+	hook.Run("OnEntityCreated", prop)
+	equal(prop:GetClass(), "dynamic_prop", "as soon as it is created")
+	class[prop] = "prop_dynamic" -- what the engine does when it spawns
+	flushTimers()
+	equal(prop:GetClass(), "prop_dynamic", "after the spawn")
+	prop:SetKeyValue("ClassName", "renamed")
+	equal(prop:GetClass(), "renamed", "after SetKeyValue")
+
+	local atRemoval
+	hook.Add("EntityRemoved", "test", function(ent) atRemoval = ent:GetClass() end)
+	removeEntity(prop)
+	class[prop] = nil
+	local GetClass = FindMetaTable("Entity").GetClass
+	equal(atRemoval, "renamed", "in EntityRemoved") equal(pcall(GetClass, prop), false, "removed entity")
+	equal(pcall(GetClass, NULL), false) equal(pcall(GetClass, nil), false)
+
+	dofile("1_meta.lua") -- loaded again
+	calls = 0
+	for _ = 1, 2 do equal(ents.player:GetClass(), "player") end
+	equal(calls, 1, "calls to the engine")
+
+	equal(newClasses("client"), true, "client") equal(newClasses("server", true), true, "Lemni SRCDS keeps its own GetClass")
+end
+
+function tests.mouth()
+	newGame("client")
+	local speaking, moved = {}, ""
+	FindMetaTable("Player").IsSpeaking = function(ply) return speaking[ply] or false end
+	local base = {}
+	function base:MouthMoveAnimation(ply)
+		equal(self, GAMEMODE)
+		moved = moved .. (speaking[ply] and "open " or "closed ")
+	end
+	gamemode = { Get = function(name) return name == "base" and base or nil end }
+	local function frames(ply)
+		moved = ""
+		for _ = 1, 3 do GAMEMODE:MouthMoveAnimation(ply) end
+		return moved
+	end
+
+	dofile("2_random_patches.lua")
+	GAMEMODE.MouthMoveAnimation = base.MouthMoveAnimation
+	hook.Run("PostGamemodeLoaded")
+	local ply = newEntity("Player")
+	equal(frames(ply), "closed ", "silent")
+	speaking[ply] = true
+	equal(frames(ply), "open open open ", "speaking")
+	speaking[ply] = nil
+	equal(frames(ply), "closed ", "silent again") equal(frames(newEntity("Player")), "closed ", "another player")
+
+	local own = function() end
+	GAMEMODE.MouthMoveAnimation = own
+	hook.Run("PostGamemodeLoaded")
+	equal(GAMEMODE.MouthMoveAnimation, own, "animation of the gamemode")
+	GAMEMODE.MouthMoveAnimation = nil
+	hook.Run("PostGamemodeLoaded")
+end
+
 function tests.tables()
 	newGame("server")
 	dofile("2_random_patches.lua")
