@@ -142,15 +142,14 @@ local tests = {}
 
 function tests.types()
 	newGame("server")
-	dofile("1_meta.lua")
-	equal(isbool(false), true) equal(isbool(nil), false) equal(isstring(nil), false) equal(isstring("a"), true)
-	equal(isnumber(0), true) equal(isfunction(print), true) equal(iscoroutine(coroutine.create(print)), true)
-	equal(ispanel({}), false, "no panel on the server")
+	local names, game = { "type", "TypeID", "isstring", "isnumber", "isfunction", "isbool", "istable", "isvector", "ispanel", "isentity" }, {}
+	for _, name in ipairs(names) do game[name] = _G[name] end
+	for _, script in ipairs({ "1_meta.lua", "2_random_patches.lua", "3_glua_ext.lua", "4_net.lua" }) do dofile(script) end
+	-- The game has its own in Lua, which are faster than another layer
+	for _, name in ipairs(names) do equal(_G[name], game[name], name .. " of the game") end
+	for _, value in ipairs({ 0, true, print, coroutine.create(print) }) do equal(debug.getmetatable(value), nil, "metatable of a " .. type(value)) end
 
-	dofile("3_glua_ext.lua")
-	local color = setmetatable({}, FindMetaTable("Color"))
-	equal(TypeID(color), TYPE_TABLE) equal(type(color), "table") equal(type(nil), "nil") equal(TypeID(nil), TYPE_NIL)
-	equal(type(newEntity("Player")), "Player") equal(TypeID(newEntity("Weapon")), TYPE_ENTITY) equal(TypeID(false), TYPE_BOOL)
+	equal(iscoroutine(coroutine.create(print)), true) equal(iscoroutine(print), false) equal(iscoroutine(nil), false)
 	equal(newEntity("NextBot"):IsNextBot(), true) equal(newEntity("Entity"):IsNextBot(), false) equal(newEntity("Player"):IsPlayer(), true)
 	equal(engine_calls.IsNextBot, nil, "calls to the engine")
 end
