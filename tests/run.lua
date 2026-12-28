@@ -1135,6 +1135,7 @@ function tests.split_string()
 	equal(split(",", "a,b,,c"), "a|b||c") equal(split(",", ",a,"), "|a") equal(split(",", "abc"), "abc") equal(split(",", ""), "")
 	equal(split(", ", "a, b, , c"), "a|b||c", "separator of 2 characters") equal(split(", ", ", a, "), "|a") equal(split(", ", "a,b"), "a,b")
 	equal(split("%d", "1%d2"), "1|2", "not a pattern") equal(split("", "abc"), "abc", "no separator") equal(split("", ""), "")
+	equal(split(",", ",,,"), "||", "only separators") equal(split("aa", "aaaaa"), "||a", "separators that overlap") equal(split("2", 123), "1|3", "a number")
 end
 
 function tests.blast_damage()

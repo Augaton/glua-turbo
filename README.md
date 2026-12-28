@@ -96,7 +96,7 @@ Time of one call on a real server with 4 bots, in nanoseconds (medians of 18 sta
 | `string.Trim` | 953 | 237 | 873 | 229 |
 | `string.Replace`, nothing to replace | 270 | 61 | 257 | 50 |
 | `string.Replace`, 7 spaces | 1070 | 1100 | 667 | 601 |
-| `string.Explode` / `string.SplitString`, 8 words | 815 | 806 | 494 | 613 |
+| `string.Explode` / `string.SplitString`, 8 words | 815 | 765 | 494 | 429 |
 | `net.Start` alone (not changed) | 107 | 107 | 91 | 91 |
 | `net.WriteType`, a string | 281 | 250 | 204 | 185 |
 | `net.WriteType`, a color | 488 | 447 | 295 | 295 |
@@ -107,9 +107,9 @@ Time of one call on a real server with 4 bots, in nanoseconds (medians of 18 sta
 
 - This is for code that LuaJIT does not compile, as when there is a call to the engine next to it. In a loop that it does compile, most of the times of glua-turbo that are under 100 here become 1 or less, but not the original ones that call the engine.
 - `field` is a value of the table of the entity, `missing` a name that has no value, and `GetPos` only finds the function, without calling it.
-- The times above 5000 change by 5 to 25 % from one start to another: small differences there mean nothing. `Player:SetPos` changes even more: compared in the same start, glua-turbo adds 250 to 300 nanoseconds to it. `Entity:GetPos` is the same function in both cases, so its difference is chance.
+- The times above 5000 change by 5 to 25 % from one start to another: small differences there mean nothing. `Player:SetPos` changes even more: compared in the same start, glua-turbo adds 250 to 300 nanoseconds to it. `Entity:GetPos` is the same function in both cases, so its difference is chance. `string.SplitString` takes as long as `string.Explode` when both are compared in the same start.
 - On the 32-bit version, `weapon.field` and `weapon.missing` take either about 35 or about 80 with glua-turbo, depending on the start.
-- Some calls are slower than the original: finding a function of an entity through a weapon, by a few nanoseconds, `Entity(1)`, `Entity:LookupSequence` for the first 15 to 20 animations of a model, `Player:LagCompensation`, `util.BlastDamageSqr` when nobody is near, and `string.SplitString` on the 64-bit version, by about 50 nanoseconds. `net.WriteSteamID64` takes more time than `net.WriteString`, but sends 41 bits instead of 144.
+- Some calls are slower than the original: finding a function of an entity through a weapon, by a few nanoseconds, `Entity(1)`, `Entity:LookupSequence` for the first 15 to 20 animations of a model, `Player:LagCompensation`, and `util.BlastDamageSqr` when nobody is near. `net.WriteSteamID64` takes more time than `net.WriteString`, but sends 41 bits instead of 144.
 - Not measured: the functions that read a net message, and everything on the client.
 
 To measure your own server, see the top of `tests/bench_calls.lua`.

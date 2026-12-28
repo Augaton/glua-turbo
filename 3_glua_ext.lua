@@ -36,23 +36,23 @@ function table.Remove(tbl, index)
 end
 
 do
-	local strSub, strFind, strMatch = string.sub, string.find, string.match
+	local strSub, strFind, strMatch, strLen = string.sub, string.find, string.match, string.len
 
-	-- Like string.Explode, but without an empty string at the end
+	-- Like string.Explode, but without an empty string at the end. With a first search before the loop, LuaJIT would
+	-- not compile that one, and this would be slower than string.Explode on the 64-bit version.
 	string.SplitString = function(separator, str)
 		if separator == "" then return { str } end
 
-		local results = {}
-		local index, lastPos = 1, 1
-		local first, last = strFind(str, separator, 1, true)
-		while first do
-			results[index] = strSub(str, lastPos, first - 1)
-			index, lastPos = index + 1, last + 1
-			first, last = strFind(str, separator, lastPos, true)
+		local results, lastPos = {}, 1
+		for i = 1, strLen(str) do
+			local first, last = strFind(str, separator, lastPos, true)
+			if not first then break end
+			results[i] = strSub(str, lastPos, first - 1)
+			lastPos = last + 1
 		end
 
 		local lastArg = strSub(str, lastPos)
-		if lastArg ~= "" then results[index] = lastArg end
+		if lastArg ~= "" then results[#results + 1] = lastArg end
 
 		return results
 	end
