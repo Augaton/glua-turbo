@@ -98,7 +98,8 @@ local function newGame(realm, hookFile, isLemni)
 	util = { NetworkIDToString = function(id) count("NetworkIDToString") return id == 5 and "Some_Message" or nil end }
 	game = { SinglePlayer = function() return false end, IsDedicated = function() return true end, MaxPlayers = function() return 64 end,
 		CleanUpMap = function(...) engine_calls.cleanup = { ... } end }
-	scripted_ents, ents, player, weapons = { Register = function() end }, {}, {}, {}
+	scripted_ents, ents, player, weapons, draw = { Register = function() end }, {}, {}, {}, {}
+	TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP, TEXT_ALIGN_BOTTOM = 0, 1, 2, 3, 4
 	function RunConsoleCommand(name, value) engine_calls[name] = value end
 	CreateConVar = function() end
 	cam = { Start = function(t) engine_calls.view = { fov = t.fov, w = t.w, znear = t.znear, origin = t.origin } end, StartOrthoView = function() end, EndOrthoView = function() count("end ortho") end }
@@ -251,6 +252,78 @@ function tests.mouth()
 	equal(GAMEMODE.MouthMoveAnimation, own, "animation of the gamemode")
 	GAMEMODE.MouthMoveAnimation = nil
 	hook.Run("PostGamemodeLoaded")
+end
+
+function tests.outlined_text()
+	newGame("client")
+	-- What is on the screen: each text with its font, position and color
+	local font, position, color, screen, calls
+	surface = {}
+	local function engine(name, func) surface[name] = function(...) calls = calls + 1 return func(...) end end
+	engine("SetFont", function(name) font = name end)
+	engine("GetTextSize", function(text) return #text * #font + 0.5, #font * 3 end)
+	-- The same pixel, but LuaJIT does not always keep the sign of -0
+	local function pixel(n) return n == 0 and 0 or n end
+	engine("SetTextPos", function(x, y) position = pixel(x) .. " " .. pixel(y) end)
+	engine("SetTextColor", function(...) color = table.concat({ ... }, " ") end)
+	engine("DrawText", function(text) screen[#screen + 1] = table.concat({ text, font, position, color }, ", ") end)
+
+	-- The ones of the game
+	function draw.SimpleText(text, font, x, y, colour, xalign, yalign)
+		text, font, x, y, xalign, yalign = tostring(text), font or "DermaDefault", x or 0, y or 0, xalign or 0, yalign or 3
+		surface.SetFont(font)
+		local w, h = surface.GetTextSize(text)
+		if xalign == 1 then x = x - w / 2 elseif xalign == 2 then x = x - w end
+		if yalign == 1 then y = y - h / 2 elseif yalign == 4 then y = y - h end
+		surface.SetTextPos(math.ceil(x), math.ceil(y))
+		if colour ~= nil then surface.SetTextColor(colour.r, colour.g, colour.b, colour.a) else surface.SetTextColor(255, 255, 255, 255) end
+		surface.DrawText(text)
+		return w, h
+	end
+	function draw.SimpleTextOutlined(text, font, x, y, colour, xalign, yalign, outlinewidth, outlinecolour)
+		local steps = (outlinewidth * 2) / 3
+		if steps < 1 then steps = 1 end
+		for _x = -outlinewidth, outlinewidth, steps do
+			for _y = -outlinewidth, outlinewidth, steps do draw.SimpleText(text, font, x + _x, y + _y, outlinecolour, xalign, yalign) end
+		end
+		return draw.SimpleText(text, font, x, y, colour, xalign, yalign)
+	end
+	local game = draw.SimpleTextOutlined
+	dofile("2_random_patches.lua")
+	assert(draw.SimpleTextOutlined ~= game)
+
+	local function show(func, ...)
+		screen, calls = {}, 0
+		local w, h = func(...)
+		return table.concat(screen, "\n") .. "\nsize " .. w .. " " .. h .. ", then " .. font .. " " .. color, calls
+	end
+	local white, red, clear = { r = 255, g = 255, b = 255, a = 255 }, { r = 200, g = 0, b = 0, a = 90 }, { r = 1, g = 2, b = 3 }
+	local count = 0
+	for _, text in ipairs({ "Money: 1500", "", 12.5 }) do
+		for _, name in ipairs({ "Trebuchet24", false }) do
+			for xalign = -1, 4 do
+				for yalign = -1, 4 do
+					for _, width in ipairs({ 0, 1, 1.25, 2, 4 }) do
+						for _, colors in ipairs({ { white, red }, { red }, { [2] = clear } }) do
+							local args = { text, name or nil, 20.3, -7, colors[1], xalign >= 0 and xalign or nil, yalign >= 0 and yalign or nil, width, colors[2] }
+							equal((show(draw.SimpleTextOutlined, unpack(args, 1, 9))), (show(game, unpack(args, 1, 9))))
+							count = count + 1
+						end
+					end
+				end
+			end
+		end
+	end
+	equal(count, 3240)
+	equal(select(2, show(game, "a", "b", 1, 2, white, 1, 1, 1, red)), 50) equal(select(2, show(draw.SimpleTextOutlined, "a", "b", 1, 2, white, 1, 1, 1, red)), 24, "calls to the engine")
+
+	-- An addon has its own draw.SimpleText for a while
+	local SimpleText, drawn = draw.SimpleText, 0
+	function draw.SimpleText(...) drawn = drawn + 1 return SimpleText(...) end
+	draw.SimpleTextOutlined("a", "b", 1, 2, white, 1, 1, 1, red)
+	equal(drawn, 10, "draw.SimpleText of an addon")
+	draw.SimpleText = SimpleText
+	equal(select(2, show(draw.SimpleTextOutlined, "a", "b", 1, 2, white, 1, 1, 1, red)), 24, "calls to the engine")
 end
 
 function tests.tables()

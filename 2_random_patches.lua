@@ -296,6 +296,52 @@ if (CLIENT) then
 		end
 	end)
 
+	-- The original calls draw.SimpleText for each copy of the text, 10 times for an outline of 1 pixel: each one sets
+	-- the font and the color again, and measures the text again
+	do
+		local SimpleText, SimpleTextOutlined = draw.SimpleText, draw.SimpleTextOutlined
+		local ceil, tostring = math.ceil, tostring
+
+		local function setColor(color)
+			if color ~= nil then
+				surface.SetTextColor(color.r, color.g, color.b, color.a)
+			else
+				surface.SetTextColor(255, 255, 255, 255)
+			end
+		end
+
+		function draw.SimpleTextOutlined(text, font, x, y, color, xalign, yalign, outlinewidth, outlinecolor)
+			-- An addon draws the text in its own way
+			if draw.SimpleText ~= SimpleText then
+				return SimpleTextOutlined(text, font, x, y, color, xalign, yalign, outlinewidth, outlinecolor)
+			end
+
+			local steps = (outlinewidth * 2) / 3
+			if steps < 1 then steps = 1 end
+
+			text = tostring(text)
+			surface.SetFont(font or 'DermaDefault')
+			local w, h = surface.GetTextSize(text)
+			local left = xalign == TEXT_ALIGN_CENTER and w / 2 or xalign == TEXT_ALIGN_RIGHT and w or 0
+			local top = yalign == TEXT_ALIGN_CENTER and h / 2 or yalign == TEXT_ALIGN_BOTTOM and h or 0
+
+			local SetTextPos, DrawText = surface.SetTextPos, surface.DrawText
+			setColor(outlinecolor)
+			for _x = -outlinewidth, outlinewidth, steps do
+				for _y = -outlinewidth, outlinewidth, steps do
+					SetTextPos(ceil(x + _x - left), ceil(y + _y - top))
+					DrawText(text)
+				end
+			end
+
+			setColor(color)
+			SetTextPos(ceil(x - left), ceil(y - top))
+			DrawText(text)
+
+			return w, h
+		end
+	end
+
 	-- The original creates a table for each call
 	do
 		local camStart = cam.Start
