@@ -308,7 +308,7 @@ function tests.entity_class()
 		class, calls = {}, 0
 		local ENT = FindMetaTable("Entity")
 		function ENT:GetClass() calls = calls + 1 return class[self] or error("Tried to use a NULL entity!") end
-		function ENT:SetKeyValue(key, value) if key:lower() == "classname" then class[self] = value end end
+		function ENT:Spawn() if class[self] == "dynamic_prop" then class[self] = "prop_dynamic" end return "spawned" end
 		local GetClass = ENT.GetClass
 		dofile("1_meta.lua")
 		return ENT.GetClass == GetClass
@@ -320,15 +320,37 @@ function tests.entity_class()
 	for _ = 1, 5 do for name, ent in pairs(ents) do equal(ent:GetClass(), name) end end
 	equal(calls, 3, "calls to the engine")
 
-	local prop = newEntity("Entity")
+	-- An addon that comes after: with hook.lua its hooks are called first
+	local prop, later = newEntity("Entity")
+	hook.Add("OnEntityCreated", "test", function(ent)
+		ent:GetClass()
+		timer.Simple(0, function() later = ent:GetClass() end)
+	end)
 	class[prop] = "dynamic_prop"
 	hook.Run("OnEntityCreated", prop)
 	equal(prop:GetClass(), "dynamic_prop", "as soon as it is created")
-	class[prop] = "prop_dynamic" -- what the engine does when it spawns
-	flushTimers()
+	class[prop] = "prop_dynamic" -- spawned by the engine
 	equal(prop:GetClass(), "prop_dynamic", "after the spawn")
-	prop:SetKeyValue("ClassName", "renamed")
-	equal(prop:GetClass(), "renamed", "after SetKeyValue")
+	flushTimers()
+	equal(later, "prop_dynamic", "in the timer of an addon")
+	calls = 0
+	for _ = 1, 3 do prop:GetClass() end
+	equal(calls <= 1, true, "calls to the engine once it is created")
+
+	local late = newEntity("Entity")
+	class[late] = "dynamic_prop"
+	equal(late:GetClass(), "dynamic_prop") equal(late:Spawn(), "spawned")
+	equal(late:GetClass(), "prop_dynamic", "spawned long after its creation")
+	flushTimers()
+
+	prop:GetClass()
+	hook.Run("AcceptInput", prop, "Kill") calls = 0 prop:GetClass() equal(calls, 0, "another input")
+	hook.Run("AcceptInput", prop, "AddOutput")
+	equal(prop:GetClass(), "prop_dynamic", "before the input")
+	class[prop] = "renamed"
+	equal(prop:GetClass(), "renamed", "after the input")
+	flushTimers()
+	equal(prop:GetClass(), "renamed", "after the input")
 
 	local atRemoval
 	hook.Add("EntityRemoved", "test", function(ent) atRemoval = ent:GetClass() end)

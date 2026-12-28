@@ -50,29 +50,37 @@ do
 
 	-- The same for Entity.GetClass. Only on the server: the client is not known to have the final class at once.
 	if SERVER then
-		CEntityGetClass = CEntityGetClass or ENT.GetClass
-		CEntitySetKeyValue = CEntitySetKeyValue or ENT.SetKeyValue
-		local CGetClass, CSetKeyValue = CEntityGetClass, CEntitySetKeyValue
+		CEntityGetClass, CEntitySpawn = CEntityGetClass or ENT.GetClass, CEntitySpawn or ENT.Spawn
+		local CGetClass, CSpawn, lower = CEntityGetClass, CEntitySpawn, string.lower
+		local changing = setmetatable({}, { __mode = "k" })
 
 		function ENT:GetClass()
 			local class = classes[self]
 			if class then return class end
 
 			class = CGetClass(self)
-			classes[self] = class
+			if not changing[self] then classes[self] = class end
 			return class
 		end
 
-		-- Some entities change their class when they spawn, after this hook: dynamic_prop becomes prop_dynamic
-		hook.Add("OnEntityCreated", "CleanupEntityClassCache", function(ent)
-			simple(0, function() classes[ent] = nil end)
-		end)
-
-		-- ent:SetKeyValue("classname", "something else")
-		function ENT:SetKeyValue(key, value)
-			CSetKeyValue(self, key, value)
-			classes[self] = nil
+		-- Always ask the engine until the next tick
+		local function forgetClass(ent)
+			classes[ent], changing[ent] = nil, true
+			simple(0, function() changing[ent] = nil end)
 		end
+
+		-- Some entities change their class when they spawn: dynamic_prop becomes prop_dynamic
+		hook.Add("OnEntityCreated", "CleanupEntityClassCache", forgetClass)
+
+		function ENT:Spawn()
+			forgetClass(self)
+			return CSpawn(self)
+		end
+
+		-- A map can rename an entity: AddOutput "classname something"
+		hook.Add("AcceptInput", "CleanupEntityClassCache", function(ent, input)
+			if lower(input) == "addoutput" then forgetClass(ent) end
+		end)
 	end
 
 	function ENT:GetTable() return EntityTable[self] end
