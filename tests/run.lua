@@ -3,7 +3,7 @@
 
 local original = {}
 for k, v in pairs(_G) do original[k] = v end
-local replaced = { math = { "Clamp" }, table = { "Random", "Shuffle", "Remove" }, string = { "SplitString" } }
+local replaced = { math = { "Clamp" }, table = { "Random", "Shuffle", "Remove" }, string = { "SplitString", "Trim", "Replace" } }
 
 local tick, engine_calls, timers
 
@@ -110,6 +110,11 @@ local function newGame(realm, hookFile, isLemni)
 	net = { Receivers = {}, ReadHeader = function() return engine_calls.header end }
 	function net.Rewind() position = 0 end
 	function net.Clear() message, position = {}, 0 end
+	function net.Message()
+		local items = {}
+		for i, item in ipairs(message) do items[i] = item[1] .. " " .. tostring(item[2]) end
+		return table.concat(items, ", ")
+	end
 	for _, name in ipairs({ "UInt", "Bool", "String", "Double", "Table", "Entity", "Vector", "Angle", "Matrix", "Color" }) do
 		net["Write" .. name] = function(value, bits)
 			if name == "UInt" then assert(value >= 0 and value < 2 ^ bits and value % 1 == 0, "does not fit") end
@@ -278,13 +283,210 @@ function tests.net()
 	net.Incoming(116, "ply")
 end
 
+-- net.WriteType, net.WriteTable and net.ReadTable of the game, on the message of newGame
+local function gameNetTables()
+	local function hasCycle(t, visited)
+		if visited[t] then return true end
+		visited[t] = true
+		for k, v in pairs(t) do
+			if istable(k) and hasCycle(k, visited) or istable(v) and hasCycle(v, visited) then return true end
+		end
+		visited[t] = nil
+		return false
+	end
+	function net.WriteTable(tab, seq)
+		if hasCycle(tab, {}) then error("Cyclic table detected", 2) end
+		if seq then
+			net.WriteUInt(#tab, 32)
+			for i = 1, #tab do net.WriteType(tab[i]) end
+		else
+			for k, v in pairs(tab) do net.WriteType(k) net.WriteType(v) end
+			net.WriteType(nil)
+		end
+	end
+	function net.ReadTable(seq)
+		local tab = {}
+		if seq then
+			for i = 1, net.ReadUInt(32) do tab[i] = net.ReadType() end
+			return tab
+		end
+		while true do
+			local k = net.ReadType()
+			if k == nil then return tab end
+			tab[k] = net.ReadType()
+		end
+	end
+	net.WriteVars = { [TYPE_NIL] = function(id) net.WriteUInt(id, 8) end, [77] = function(id, v) net.WriteUInt(id, 8) net.WriteString(v.custom) end }
+	for id, name in pairs({ [TYPE_STRING] = "String", [TYPE_NUMBER] = "Double", [TYPE_BOOL] = "Bool", [TYPE_TABLE] = "Table", [TYPE_COLOR] = "Color" }) do
+		net.WriteVars[id] = function(_, v) net.WriteUInt(id, 8) net["Write" .. name](v) end
+	end
+	net.ReadVars = { [77] = function() return "read " .. net.ReadString() end }
+	function net.WriteType(v)
+		local id = IsColor(v) and TYPE_COLOR or TypeID(v)
+		return net.WriteVars[id](id, v)
+	end
+end
+
+function tests.net_tables()
+	newGame("server")
+	gameNetTables()
+	local custom = newproxy(true)
+	getmetatable(custom).__index = { custom = "value" }
+	local getID = { string = TYPE_STRING, number = TYPE_NUMBER, boolean = TYPE_BOOL, table = TYPE_TABLE, userdata = 77 }
+	TypeID = function(v) return v == nil and TYPE_NIL or getID[original.type(v)] or -1 end
+	local tableChecks, isTable = 0, istable
+	istable = function(v) tableChecks = tableChecks + 1 return isTable(v) end
+
+	local color, shared = setmetatable({ r = 1 }, FindMetaTable("Color")), { "shared" }
+	local values = { 1, "two", false, { a = { b = { c = { 1, 2, 3 } } }, [{ "key" }] = true }, color, shared, { shared }, {}, custom }
+	local empty, game = {}, {}
+	for _, seq in ipairs({ false, true }) do
+		net.Clear() net.WriteTable(values, seq)
+		game[seq] = net.Message()
+		net.Clear() net.WriteTable(empty, seq)
+		game[seq] = game[seq] .. net.Message()
+	end
+	net.Clear() net.WriteType(values)
+	game.type = net.Message()
+
+	dofile("4_net.lua")
+	for _, seq in ipairs({ false, true }) do
+		net.Clear() net.WriteTable(values, seq)
+		local message = net.Message()
+		net.Rewind()
+		local read = net.ReadTable(seq)
+		equal(#read, #values) equal(read[3], false) equal(read[4].a.b.c[3], 3) equal(read[5], color) equal(read[7][1][1], "shared") equal(read[9], "read value")
+		net.Clear() net.WriteTable(empty, seq)
+		equal(message .. net.Message(), game[seq], "same message as the game")
+	end
+	net.Clear() net.WriteType(values)
+	equal(net.Message(), game.type, "same message as the game")
+
+	-- 20 tables one inside the other: 20 keys and 20 values to check, not 20 times more
+	local deep = {}
+	for _ = 1, 20 do deep = { deep } end
+	tableChecks = 0
+	net.WriteTable(deep)
+	equal(tableChecks, 40, "cycles looked for once")
+
+	local cyclic = { a = { b = {} } }
+	cyclic.a.b.c = cyclic.a
+	for _, write in ipairs({ net.WriteTable, net.WriteType }) do
+		local ok, err = pcall(write, cyclic)
+		equal(ok, false) assert(err:find("Cyclic table detected", 1, true), err)
+	end
+	cyclic = {}
+	cyclic[cyclic] = true
+	equal(pcall(net.WriteTable, cyclic), false, "cycle in a key")
+
+	local before = net.WriteType
+	function net.WriteType(v) if v == "short" then net.WriteUInt(99, 8) else before(v) end end
+	net.Clear() net.WriteTable({ { "short" } })
+	assert(net.Message():find("UInt 99", 1, true), "format of an addon ignored")
+end
+
+function tests.trim_replace()
+	newGame("server")
+	-- The ones of the game
+	local function Trim(s, char)
+		char = char and char:gsub("%p", "%%%0") or "%s"
+		return string.match(s, "^" .. char .. "*(.-)" .. char .. "*$") or s
+	end
+	local function Replace(str, tofind, toreplace)
+		local parts, position = {}, 1
+		if tofind == "" then
+			for i = 1, #tostring(str) do parts[i] = string.sub(str, i, i) end
+		else
+			for _ = 1, string.len(str) do
+				local first, last = string.find(str, tofind, position, true)
+				if not first then break end
+				parts[#parts + 1], position = string.sub(str, position, first - 1), last + 1
+			end
+			parts[#parts + 1] = string.sub(str, position)
+		end
+		return parts[1] and table.concat(parts, toreplace) or str
+	end
+	local replaced = 0
+	string.Trim = Trim
+	function string.Replace(...) replaced = replaced + 1 return Replace(...) end
+	dofile("3_glua_ext.lua")
+
+	local characters = { " ", " ", "\t", "\n", "\0", "a", "b", "%", ".", "\195\169" }
+	for _ = 1, 20000 do
+		local parts = {}
+		for i = 1, math.random(0, 9) do parts[i] = characters[math.random(#characters)] end
+		local str = table.concat(parts)
+		equal(string.Trim(str), Trim(str), ("Trim %q"):format(str))
+		equal(string.Trim(str, "."), Trim(str, "."), ("Trim %q, ."):format(str))
+		for _, find in ipairs({ "a", "ab", "%", " ", "", "%s" }) do
+			equal(string.Replace(str, find, "<a>"), Replace(str, find, "<a>"), ("Replace %q in %q"):format(find, str))
+		end
+	end
+	equal(string.Trim(12), "12") equal(string.Replace(12, 3, 4), "12") equal(string.Replace(12, 2, 4), "14") equal(string.Replace("", nil, "a"), "")
+	equal(select("#", string.Trim(" a ")), 1) equal(select("#", string.Replace("a", "b", "c")), 1)
+	replaced = 0
+	string.Replace("abc", "d", "e")
+	equal(replaced, 0, "table made for nothing")
+
+	newGame("server", nil, true)
+	string.Trim = Trim
+	dofile("3_glua_ext.lua")
+	equal(string.Trim, Trim, "Rusty SRCDS keeps its own Trim")
+end
+
+function tests.jit()
+	newGame("server")
+	local real, options = jit, nil
+	jit = { opt = { start = function(...) options = table.concat({ ... }, " ") end } }
+	dofile("0_jit.lua")
+	equal(options, "maxtrace=32000 maxmcode=32768")
+	options, lemni = nil, {}
+	dofile("0_jit.lua")
+	equal(options, nil, "Rusty SRCDS keeps its own limits")
+	lemni, jit = nil, {}
+	dofile("0_jit.lua")
+	jit = real
+end
+
+function tests.bench_jit()
+	newGame("server")
+	local real, util, result, lines = jit, jit.util or require("jit.util"), nil, {}
+	jit = setmetatable({ util = util }, { __index = real })
+	timer.Create = function(_, _, _, func) result = func end
+	print = function(line) lines[#lines + 1] = line end
+
+	local made = 0
+	local function compile(count)
+		for _ = 1, count do
+			made = made + 1
+			-- Loops of different sizes, as the traces are told apart by their size
+			loadstring("local n = 0 for i = 1, 300 do n = n + i" .. (" * 3 + i"):rep(made % 23) .. " end")()
+		end
+	end
+	real.flush()
+	compile(30)
+	dofile("tests/bench_jit.lua")
+	for _ = 1, 3 do
+		hook.Run("Tick") compile(5) hook.Run("Tick")
+		real.flush()
+		hook.Run("Tick") compile(4) hook.Run("Tick") compile(30) hook.Run("Tick") -- first traces made in several ticks
+	end
+	real.flush()
+	compile(41) -- a flush and new traces in the same tick
+	hook.Run("Tick")
+	result()
+	jit = real
+	assert(lines[3]:match("^Traces:  %d+$"), lines[3])
+	equal(lines[4], "Flushes: at least 4 in 16 ticks") equal(hook.HasHook("Tick"), false)
+end
+
 function tests.split_string()
 	newGame("server")
 	dofile("3_glua_ext.lua")
 	local function split(separator, str) return table.concat(string.SplitString(separator, str), "|") end
 	equal(split(",", "a,b,,c"), "a|b||c") equal(split(",", ",a,"), "|a") equal(split(",", "abc"), "abc") equal(split(",", ""), "")
 	equal(split(", ", "a, b, , c"), "a|b||c", "separator of 2 characters") equal(split(", ", ", a, "), "|a") equal(split(", ", "a,b"), "a,b")
-	equal(split("%d", "1%d2"), "1|2", "not a pattern") equal(split("", "abc"), "abc", "no separator")
+	equal(split("%d", "1%d2"), "1|2", "not a pattern") equal(split("", "abc"), "abc", "no separator") equal(split("", ""), "")
 end
 
 function tests.blast_damage()

@@ -86,58 +86,46 @@ function table.Remove(tbl, index)
 end
 
 do
-	local strSub = string.sub
-	-- string.GetPathFromFilename = function(path)
-		-- local i = #path
-		-- ::iter::
-		-- local c = strSub( path, i, i )
-		-- if ( c == "/" or c == "\\" ) then return strSub( path, 1, i ) end
-		-- i = i - 1
-		-- if i > 0 then goto iter end
-		-- return path
-	-- end
+	local strSub, strFind, strMatch = string.sub, string.find, string.match
 
--- string.Explode:
-        -- sum = 2.867
-        -- avg = 0.02867
-        -- median = 0.027500000000003
--- string.SplitString:
-        -- sum = 0.69100000000003
-        -- avg = 0.0069100000000003
-        -- median = 0.0059999999999718
-	local strLen, strFind = string.len, string.find
+	-- Like string.Explode, but without an empty string at the end
 	string.SplitString = function(separator, str)
+		if separator == "" then return { str } end
+
 		local results = {}
 		local index, lastPos = 1, 1
-		local i, iMax = 1, strLen(str)
-		local lastArg
-
-		if strLen(separator) > 1 then
-			-- The loop below only compares one character
-			local first, last = strFind(str, separator, 1, true)
-			while first do
-				results[index] = strSub(str, lastPos, first - 1)
-				index, lastPos = index + 1, last + 1
-				first, last = strFind(str, separator, lastPos, true)
-			end
-		else
-			::iter::
-			if strSub(str, i, i) == separator then
-				lastArg = strSub(str, lastPos, i - 1)
-				-- #lastArg > 0 then
-					results[index] = lastArg
-					index = index + 1
-				-- end
-				lastPos = i + 1
-			end
-			i = i + 1
-			if i <= iMax then goto iter end
+		local first, last = strFind(str, separator, 1, true)
+		while first do
+			results[index] = strSub(str, lastPos, first - 1)
+			index, lastPos = index + 1, last + 1
+			first, last = strFind(str, separator, lastPos, true)
 		end
 
-		lastArg = strSub(str, lastPos)
+		local lastArg = strSub(str, lastPos)
 		if lastArg ~= "" then results[index] = lastArg end
 
 		return results
+	end
+
+	-- The original looks for the end of the string again after each character.
+	-- Lemni SRCDS and Rusty SRCDS have their own.
+	if not lemni then
+		local Trim = string.Trim
+
+		function string.Trim(str, char)
+			if char then return Trim(str, char) end
+
+			local first = strFind(str, "%S")
+			return first and strMatch(str, ".*%S", first) or ""
+		end
+	end
+
+	-- The original always cuts the string into a table, even if there is nothing to replace
+	local Replace = string.Replace
+
+	function string.Replace(str, tofind, toreplace)
+		if tofind and tofind ~= "" and not strFind(str, tofind, 1, true) then return tostring(str) end
+		return Replace(str, tofind, toreplace)
 	end
 end
 
