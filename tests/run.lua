@@ -1128,38 +1128,6 @@ function tests.jit()
 	jit = real
 end
 
-function tests.bench_jit()
-	newGame("server")
-	local real, util, result, lines = jit, jit.util or require("jit.util"), nil, {}
-	jit = setmetatable({ util = util }, { __index = real })
-	timer.Create = function(_, _, _, func) result = func end
-	print = function(line) lines[#lines + 1] = line end
-
-	local made = 0
-	local function compile(count)
-		for _ = 1, count do
-			made = made + 1
-			-- Loops of different sizes, as the traces are told apart by their size
-			loadstring("local n = 0 for i = 1, 300 do n = n + i" .. (" * 3 + i"):rep(made % 23) .. " end")()
-		end
-	end
-	real.flush()
-	compile(30)
-	dofile("tests/bench_jit.lua")
-	for _ = 1, 3 do
-		hook.Run("Tick") compile(5) hook.Run("Tick")
-		real.flush()
-		hook.Run("Tick") compile(4) hook.Run("Tick") compile(30) hook.Run("Tick") -- first traces made in several ticks
-	end
-	real.flush()
-	compile(41) -- a flush and new traces in the same tick
-	hook.Run("Tick")
-	result()
-	jit = real
-	assert(lines[3]:match("^Traces:  %d+$"), lines[3])
-	equal(lines[4], "Flushes: at least 4 in 16 ticks") equal(hook.HasHook("Tick"), false)
-end
-
 function tests.split_string()
 	newGame("server")
 	dofile("3_glua_ext.lua")

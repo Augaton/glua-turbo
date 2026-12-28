@@ -126,7 +126,7 @@ Time of a call when many functions with a loop of their own are used in turn, in
 | Default, 64-bit | 11500 | 10392 | 8352 |
 | `0_jit.lua`, 64-bit | 1040 | 1704 | 1378 |
 
-These functions only do Lua. Expect less on a real server, where the calls to the engine interrupt the traces. To see if yours reaches the default limit, run `tests/bench_jit.lua` with players, without `0_jit.lua` and then with it: it counts how often the compiled code is thrown away during a minute.
+These functions only do Lua. Expect less on a real server, where the calls to the engine interrupt the traces.
 
 # With Rusty SRCDS or Lemni SRCDS
 
