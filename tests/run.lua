@@ -274,6 +274,22 @@ function tests.entity_fields()
 		end
 	end
 
+	-- The functions of the class come first, then the ones of Entity, then the fields
+	newFields("server")
+	dofile("1_meta.lua")
+	for _, name in ipairs(names) do
+		local ent = newEntity(name)
+		ent.late = "field"
+		equal(ent.late, "field", name)
+		metas.Entity.late = "Entity"
+		equal(ent.late, "Entity", name .. ", a function that an addon adds to Entity")
+		metas[name].late = "class"
+		equal(ent.late, "class", name .. ", a function of the class")
+		metas[name].late, metas.Entity.late = nil, nil
+		-- A second search in Entity, through a metatable, made all the functions of a weapon slower to find
+		if name ~= "Entity" then equal(metas[name].GetPos, nil, name .. ", only the functions of the class, as in the game") end
+	end
+
 	-- Loaded again: what the first one knew about the entities must not come back
 	newFields("server")
 	dofile("1_meta.lua")

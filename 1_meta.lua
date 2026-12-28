@@ -10,10 +10,6 @@ do
 	local WEP, VEH = FindMetaTable("Weapon"), FindMetaTable("Vehicle")
 	local NPC, BOT = FindMetaTable("NPC"), FindMetaTable("NextBot")
 
-	for _, meta in ipairs({ WEP, VEH, NPC, BOT }) do
-		setmetatable(meta, { __index = ENT })
-	end
-
 	-- Entity.GetPos(ent) and Player.Nick(ply), while Entity(1) and Player(1) still work
 	-- Credits: https://github.com/swampservers/contrib/blob/master/lua/swamp/sh_meta.lua
 	if isfunction(Entity) then
@@ -131,20 +127,25 @@ do
 		return (EntityTable[self] or empty)[key]
 	end
 
-	-- ent.Owner is the engine's owner, unless the entity has a field with that name
-	local function indexer(meta)
-		return function(self, key)
-			local val = meta[key]
-			if val ~= nil then return val end
-			val = (EntityTable[self] or empty)[key]
-			if val == nil and key == "Owner" then return GetOwner(self) end
-			return val
-		end
+	-- ent.Owner is the engine's owner, unless the entity has a field with that name.
+	-- Not one function for both: LuaJIT would only compile it well for the first one that is used a lot.
+	function ENT:__index(key)
+		local val = ENT[key]
+		if val ~= nil then return val end
+		val = (EntityTable[self] or empty)[key]
+		if val == nil and key == "Owner" then return GetOwner(self) end
+		return val
 	end
 
-	ENT.__index = indexer(ENT)
-	-- Like the ones below, it finds the functions of Entity through its own metatable, see above
-	WEP.__index = indexer(WEP)
+	function WEP:__index(key)
+		local val = WEP[key]
+		if val ~= nil then return val end
+		val = ENT[key]
+		if val ~= nil then return val end
+		val = (EntityTable[self] or empty)[key]
+		if val == nil and key == "Owner" then return GetOwner(self) end
+		return val
+	end
 
 	-- The functions of the engine, by metatable: they are not lost if this file is loaded again
 	CEntityIndex, CEntityNewIndex = CEntityIndex or {}, CEntityNewIndex or {}
@@ -156,6 +157,8 @@ do
 
 		function meta:__index(key)
 			local val = meta[key]
+			if val ~= nil then return val end
+			val = ENT[key]
 			if val ~= nil then return val end
 			val = (EntityTable[self] or empty)[key]
 			if val == nil and (key == "Owner" or key == "Entity") then return CIndex(self, key) end
