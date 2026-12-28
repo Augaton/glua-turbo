@@ -48,7 +48,7 @@ do
 	if SERVER then
 		CEntityGetClass, CEntitySpawn = CEntityGetClass or ENT.GetClass, CEntitySpawn or ENT.Spawn
 		local CGetClass, CSpawn, lower = CEntityGetClass, CEntitySpawn, string.lower
-		local changing = setmetatable({}, { __mode = "k" })
+		local changing, renamed = setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
 
 		function ENT:GetClass()
 			local class = classes[self]
@@ -59,10 +59,10 @@ do
 			return class
 		end
 
-		-- Always ask the engine until the next tick
+		-- Always ask the engine until the next tick, or for good if the entity was renamed
 		local function forgetClass(ent)
 			classes[ent], changing[ent] = nil, true
-			simple(0, function() changing[ent] = nil end)
+			simple(0, function() changing[ent] = renamed[ent] end)
 		end
 
 		-- Some entities change their class when they spawn: dynamic_prop becomes prop_dynamic
@@ -73,9 +73,12 @@ do
 			return CSpawn(self)
 		end
 
-		-- A map can rename an entity: AddOutput "classname something"
+		-- A map can rename an entity: AddOutput "classname something". A scripted weapon then takes its own class
+		-- back when it is picked up or when its owner dies, and nothing tells it.
 		hook.Add("AcceptInput", "CleanupEntityClassCache", function(ent, input)
-			if lower(input) == "addoutput" then forgetClass(ent) end
+			if lower(input) ~= "addoutput" then return end
+			renamed[ent] = true
+			forgetClass(ent)
 		end)
 	end
 

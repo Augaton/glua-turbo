@@ -368,6 +368,19 @@ function tests.entity_class()
 	flushTimers()
 	equal(prop:GetClass(), "renamed", "after the input")
 
+	-- A scripted weapon that was renamed takes its own class back when it is picked up, and nothing tells it
+	local weapon = newEntity("Weapon")
+	hook.Run("AcceptInput", weapon, "AddOutput")
+	class[weapon] = "renamed"
+	flushTimers()
+	equal(weapon:GetClass(), "renamed")
+	class[weapon] = "weapon_medkit"
+	equal(weapon:GetClass(), "weapon_medkit", "renamed, then picked up")
+	weapon:Spawn() flushTimers()
+	equal(weapon:GetClass(), "weapon_medkit")
+	class[weapon] = "renamed"
+	equal(weapon:GetClass(), "renamed", "renamed, then spawned again")
+
 	local atRemoval
 	hook.Add("EntityRemoved", "test", function(ent) atRemoval = ent:GetClass() end)
 	removeEntity(prop)
