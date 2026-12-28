@@ -98,7 +98,7 @@ local function newGame(realm, hookFile, isLemni)
 	util = { NetworkIDToString = function(id) count("NetworkIDToString") return id == 5 and "Some_Message" or nil end }
 	game = { SinglePlayer = function() return false end, IsDedicated = function() return true end, MaxPlayers = function() return 64 end,
 		CleanUpMap = function(...) engine_calls.cleanup = { ... } end }
-	scripted_ents, ents, player, weapons, draw = { Register = function() end }, {}, {}, {}, {}
+	scripted_ents, ents, player, weapons, draw, surface = { Register = function() end }, {}, {}, {}, {}, {}
 	TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP, TEXT_ALIGN_BOTTOM = 0, 1, 2, 3, 4
 	function RunConsoleCommand(name, value) engine_calls[name] = value end
 	CreateConVar = function() end
@@ -484,14 +484,20 @@ function tests.mouth()
 	hook.Run("PostGamemodeLoaded")
 end
 
-function tests.outlined_text()
+-- A client with the text functions of the game. Returns a function that calls another one and tells what is then on the
+-- screen, each text with its font, position and color, and how many calls to the engine it took.
+local function newScreen()
 	newGame("client")
-	-- What is on the screen: each text with its font, position and color
 	local font, position, color, screen, calls
-	surface = {}
+	local fonts, resolution = {}, 1
+	function setResolution(scale) resolution = scale hook.Run("OnScreenSizeChanged") end
+	function surface.CreateFont(name, data) fonts[name] = data.size return name end
 	local function engine(name, func) surface[name] = function(...) calls = calls + 1 return func(...) end end
 	engine("SetFont", function(name) font = name end)
-	engine("GetTextSize", function(text) return #text * #font + 0.5, #font * 3 end)
+	engine("GetTextSize", function(text)
+		local size = (fonts[font] or #font) * resolution
+		return #text * size + 0.5, select(2, text:gsub("\n", "\n")) * size + size * 3
+	end)
 	-- The same pixel, but LuaJIT does not always keep the sign of -0
 	local function pixel(n) return n == 0 and 0 or n end
 	engine("SetTextPos", function(x, y) position = pixel(x) .. " " .. pixel(y) end)
@@ -518,15 +524,69 @@ function tests.outlined_text()
 		end
 		return draw.SimpleText(text, font, x, y, colour, xalign, yalign)
 	end
-	local game = draw.SimpleTextOutlined
-	dofile("2_random_patches.lua")
-	assert(draw.SimpleTextOutlined ~= game)
 
-	local function show(func, ...)
+	return function(func, ...)
 		screen, calls = {}, 0
 		local w, h = func(...)
 		return table.concat(screen, "\n") .. "\nsize " .. w .. " " .. h .. ", then " .. font .. " " .. color, calls
 	end
+end
+
+function tests.simple_text()
+	local show = newScreen()
+	local game = draw.SimpleText
+	dofile("2_random_patches.lua")
+	assert(draw.SimpleText ~= game)
+
+	local function same(message, ...) equal((show(draw.SimpleText, ...)), (show(game, ...)), message) end
+	local function calls(expected, message, ...) equal(select(2, show(draw.SimpleText, ...)), expected, message) end
+	local white, clear = { r = 255, g = 255, b = 255, a = 255 }, { r = 1, g = 2, b = 3 }
+	local count = 0
+	for _ = 1, 2 do -- measured, then remembered
+		for _, text in ipairs({ "Money: 1500", "", "two\nlines", 12.5, true }) do
+			for _, name in ipairs({ "Trebuchet24", "Default", false }) do
+				for xalign = -1, 5 do
+					for yalign = -1, 5 do
+						for _, color in ipairs({ white, clear, false }) do
+							same("same as the game", text, name or nil, 20.3, -7, color or nil, xalign >= 0 and xalign or nil, yalign >= 0 and yalign or nil)
+							count = count + 1
+						end
+					end
+				end
+			end
+		end
+	end
+	equal(count, 4410)
+	same("nothing but a text", "a") same("no text")
+
+	equal(select(2, show(game, "new", "Font")), 5)
+	calls(5, "first time", "new", "Font") calls(4, "second time", "new", "Font") calls(5, "another font", "new", "Font2")
+
+	-- The same name becomes another font
+	same("before", "new", "Font", 0, 0, white, 1, 1)
+	equal(surface.CreateFont("Font", { size = 50 }), "Font")
+	same("font made again", "new", "Font", 0, 0, white, 1, 1)
+	calls(4, "remembered again", "new", "Font")
+	setResolution(2)
+	same("another resolution", "new", "Font", 0, 0, white, 1, 1)
+	calls(4, "remembered again", "new", "Font")
+
+	-- A text that always changes does not fill the memory
+	collectgarbage() collectgarbage()
+	local before = collectgarbage("count")
+	for i = 1, 50000 do draw.SimpleText("timer " .. i, i % 2 == 0 and "Font" or "Font2") end
+	calls(5, "forgotten", "new", "Font") calls(4, "second time", "new", "Font")
+	same("after many texts", "new", "Font", 0, 0, white, 1, 1) -- and the screen is empty again
+	collectgarbage() collectgarbage()
+	assert(collectgarbage("count") - before < 1000, "too many texts are kept")
+end
+
+function tests.outlined_text()
+	local show = newScreen()
+	local game = draw.SimpleTextOutlined
+	dofile("2_random_patches.lua")
+	assert(draw.SimpleTextOutlined ~= game)
+
 	local white, red, clear = { r = 255, g = 255, b = 255, a = 255 }, { r = 200, g = 0, b = 0, a = 90 }, { r = 1, g = 2, b = 3 }
 	local count = 0
 	for _, text in ipairs({ "Money: 1500", "", 12.5 }) do
@@ -545,7 +605,10 @@ function tests.outlined_text()
 		end
 	end
 	equal(count, 3240)
-	equal(select(2, show(game, "a", "b", 1, 2, white, 1, 1, 1, red)), 50) equal(select(2, show(draw.SimpleTextOutlined, "a", "b", 1, 2, white, 1, 1, 1, red)), 24, "calls to the engine")
+	surface.CreateFont("b", { size = 1 })
+	equal(select(2, show(draw.SimpleTextOutlined, "a", "b", 1, 2, white, 1, 1, 1, red)), 24, "calls to the engine")
+	equal(select(2, show(draw.SimpleTextOutlined, "a", "b", 1, 2, white, 1, 1, 1, red)), 23, "calls to the engine, second time")
+	equal(select(2, show(draw.SimpleText, "a", "b")), 4, "the size is shared with draw.SimpleText")
 
 	-- An addon has its own draw.SimpleText for a while
 	local SimpleText, drawn = draw.SimpleText, 0
@@ -553,7 +616,7 @@ function tests.outlined_text()
 	draw.SimpleTextOutlined("a", "b", 1, 2, white, 1, 1, 1, red)
 	equal(drawn, 10, "draw.SimpleText of an addon")
 	draw.SimpleText = SimpleText
-	equal(select(2, show(draw.SimpleTextOutlined, "a", "b", 1, 2, white, 1, 1, 1, red)), 24, "calls to the engine")
+	equal(select(2, show(draw.SimpleTextOutlined, "a", "b", 1, 2, white, 1, 1, 1, red)), 23, "calls to the engine")
 end
 
 function tests.tables()

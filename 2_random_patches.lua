@@ -296,11 +296,43 @@ if (CLIENT) then
 		end
 	end)
 
-	-- The original calls draw.SimpleText for each copy of the text, 10 times for an outline of 1 pixel: each one sets
-	-- the font and the color again, and measures the text again
+	-- The engine measures a text one character after the other, and most texts are the same at each frame:
+	-- keep their sizes
 	do
-		local SimpleText, SimpleTextOutlined = draw.SimpleText, draw.SimpleTextOutlined
 		local ceil, tostring = math.ceil, tostring
+		local MAX_TEXTS = 2000
+		local widths, heights, count = {}, {}, 0
+
+		local function forgetSizes()
+			widths, heights, count = {}, {}, 0
+		end
+
+		-- A font can be made again with the same name, and the size of some fonts depends on the resolution
+		hook.Add('OnScreenSizeChanged', addonName .. ' - Text Sizes', forgetSizes)
+
+		local CreateFont = surface.CreateFont
+		function surface.CreateFont(...)
+			forgetSizes()
+			return CreateFont(...)
+		end
+
+		-- The font must be the current one
+		local function getTextSize(text, font)
+			local known = widths[font]
+			local w = known and known[text]
+			if w then return w, heights[font][text] end
+
+			local h
+			w, h = surface.GetTextSize(text)
+
+			-- Some texts are never the same, like a timer
+			if count == MAX_TEXTS then forgetSizes() end
+			if not widths[font] then widths[font], heights[font] = {}, {} end
+			widths[font][text], heights[font][text] = w, h
+			count = count + 1
+
+			return w, h
+		end
 
 		local function setColor(color)
 			if color ~= nil then
@@ -309,6 +341,25 @@ if (CLIENT) then
 				surface.SetTextColor(255, 255, 255, 255)
 			end
 		end
+
+		function draw.SimpleText(text, font, x, y, color, xalign, yalign)
+			text, font, x, y = tostring(text), font or 'DermaDefault', x or 0, y or 0
+			surface.SetFont(font)
+			local w, h = getTextSize(text, font)
+
+			if xalign == TEXT_ALIGN_CENTER then x = x - w / 2 elseif xalign == TEXT_ALIGN_RIGHT then x = x - w end
+			if yalign == TEXT_ALIGN_CENTER then y = y - h / 2 elseif yalign == TEXT_ALIGN_BOTTOM then y = y - h end
+
+			surface.SetTextPos(ceil(x), ceil(y))
+			setColor(color)
+			surface.DrawText(text)
+
+			return w, h
+		end
+
+		-- The original calls draw.SimpleText for each copy of the text, 10 times for an outline of 1 pixel: each one
+		-- sets the font and the color again
+		local SimpleText, SimpleTextOutlined = draw.SimpleText, draw.SimpleTextOutlined
 
 		function draw.SimpleTextOutlined(text, font, x, y, color, xalign, yalign, outlinewidth, outlinecolor)
 			-- An addon draws the text in its own way
@@ -319,9 +370,9 @@ if (CLIENT) then
 			local steps = (outlinewidth * 2) / 3
 			if steps < 1 then steps = 1 end
 
-			text = tostring(text)
-			surface.SetFont(font or 'DermaDefault')
-			local w, h = surface.GetTextSize(text)
+			text, font = tostring(text), font or 'DermaDefault'
+			surface.SetFont(font)
+			local w, h = getTextSize(text, font)
 			local left = xalign == TEXT_ALIGN_CENTER and w / 2 or xalign == TEXT_ALIGN_RIGHT and w or 0
 			local top = yalign == TEXT_ALIGN_CENTER and h / 2 or yalign == TEXT_ALIGN_BOTTOM and h or 0
 
