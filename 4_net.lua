@@ -92,12 +92,7 @@ end
 
 -- SteamID64
 do
-	-- Benchmark results (100,000 iterations in Garry's Mod LuaJIT 2.0.4):
-	-- | Method         | Time (ms) | Data Size |
-	-- |----------------|-----------|-----------|
-	-- | `WriteString`  | 520       | 18 bytes  |
-	-- | `WriteUInt x2` | 120       | 41 bits   |
-
+	-- 41 bits instead of the 144 of net.WriteString, but it takes about 0.3 us longer: see the README
 	-- Numbers are only exact up to 2^53, so the 17 digits are sent as 5 + 12
 	local mask = 0x100000000
 
