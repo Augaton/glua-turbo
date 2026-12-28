@@ -14,7 +14,9 @@ local function flushTimers()
 end
 
 -- A new game: nothing is left of the previous one
-local function newGame(realm, hookFile, isLemni)
+local realVersion = jit.version_num
+local function newGame(realm, hookFile, isLemni, luajitVersion)
+	jit.version_num = luajitVersion or realVersion
 	for k in pairs(_G) do if original[k] == nil then _G[k] = nil end end
 	for k, v in pairs(original) do _G[k] = v end
 	for library, names in pairs(replaced) do
@@ -375,9 +377,10 @@ for _, hookFile in ipairs({ "hook.lua", "hook_v2.lua" }) do
 		equal(received, nil) equal(hook.HasHook("Ent"), false)
 	end
 
-	-- Same results with a long list that is called often, for which hook.lua makes a function
-	tests[hookFile .. " many hooks"] = function()
-		newGame("server", hookFile)
+	-- Same results with a long list that is called often, for which a function is made: always by
+	-- hook.lua, only with LuaJIT 2.1.0-beta3 by hook_v2.lua
+	for version, name in pairs({ [20004] = "2.0.4", [20100] = "2.1.0-beta3" }) do tests[hookFile .. " many hooks, LuaJIT " .. name] = function()
+		newGame("server", hookFile, nil, version)
 		local calls, compiled = {}, engine_calls.CompileString or 0
 		local function log(name, result) return function(...) calls[#calls + 1] = name .. select("#", ...) return result end end
 		local function run(...) calls = {} local result = hook.Run(...) table.sort(calls) return table.concat(calls, " "), result end
@@ -385,7 +388,8 @@ for _, hookFile in ipairs({ "hook.lua", "hook_v2.lua" }) do
 
 		for i = 1, 9 do hook.Add("E", "h" .. i, log("h" .. i .. ":")) end
 		equal(runOften("E", nil, nil), "h1:2 h2:2 h3:2 h4:2 h5:2 h6:2 h7:2 h8:2 h9:2", "trailing nil")
-		if hookFile == "hook.lua" then equal(engine_calls.CompileString, compiled + 1, "functions made") end
+		local expected = (hookFile == "hook.lua" or version == 20100) and 1 or 0
+		equal((engine_calls.CompileString or 0) - compiled, expected, "functions made")
 
 		-- Changes made after that
 		hook.Add("E", "h1", log("H1:")) hook.Remove("E", "h2") hook.Add("E", "h10", log("h10:"))
@@ -414,7 +418,7 @@ for _, hookFile in ipairs({ "hook.lua", "hook_v2.lua" }) do
 		for _, name in ipairs(calls) do assert(not seen[name], name .. " ran twice") seen[name] = true end
 		hook.Remove("E", "h6")
 		equal(select(2, runOften("E", 1, 2)), 3) equal(#calls, 11)
-	end
+	end end
 end
 
 function tests.hook_v2_priorities()
@@ -430,6 +434,31 @@ function tests.hook_v2_priorities()
 	end
 	results = nil
 	equal(hook.Run("P"), "value") equal(results[2], "value")
+end
+
+function tests.hook_v2_many_priorities()
+	newGame("server", "hook_v2.lua", nil, 20100)
+	local order, results = {}, nil
+	local function add(name, priority, result) hook.Add("P", name, function() order[#order + 1] = name return result end, priority) end
+	local function run() for _ = 1, 300 do order = {} hook.Run("P") end return table.concat(order, " ") end
+	add("last", HOOK_MONITOR_LOW, "ignored") add("low", HOOK_LOW) add("normal", NORMAL_HOOK) add("high", HOOK_HIGH) add("first", PRE_HOOK, "ignored")
+	equal(run(), "first high normal low last")
+
+	-- The functions already made serve with post hooks, other priorities and returned values
+	hook.Add("P", "post", function(returned) results = returned end, POST_HOOK)
+	add("low", HOOK_HIGH)
+	equal(run(), "first high low normal last") equal(results[1], nil) equal(results[2], nil)
+	GAMEMODE.P = function() return "gamemode" end
+	run() equal(results[1], GAMEMODE) equal(results[2], "gamemode")
+	add("normal", NORMAL_HOOK, "value")
+	equal(run(), "first high low normal") equal(results[1], "normal") equal(results[2], "value")
+	hook.Add("P", "change", function() return "changed" end, POST_HOOK_RETURN)
+	equal(hook.Run("P"), "changed") equal(results[1], "change")
+
+	-- The same number of hooks again: nothing more to make
+	local made = engine_calls.CompileString
+	for _ = 1, 3 do hook.Remove("P", "high") run() add("high", HOOK_HIGH) run() end
+	equal(engine_calls.CompileString, made + 1, "functions made")
 end
 
 local names, failed = {}, 0

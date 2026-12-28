@@ -30,6 +30,13 @@ local _GLOBAL = _G
 
 local EMPTY_FUNC = function() end
 
+-- LuaJIT 2.1.0-beta3, in the 64-bit game, does not compile well one loop that calls many different
+-- hooks. There, from this number of normal hooks, an event gets a function of its own, without a loop.
+-- The loops are faster with the 32-bit game (2.0.4), and as fast with later versions (Rusty SRCDS).
+local MANY_HOOKS = jit.version_num == 20100 and 4 or math.huge
+-- Calls to wait for before making one: hooks are often added one after the other
+local CALLS_BEFORE_COMPILE = 200
+
 do
 	-- this is for addons that think every server only has ulx and supplies numbers for priorities instead of using the constants
 	HOOK_MONITOR_HIGH = -2
@@ -82,6 +89,8 @@ Version = "2.1.1"
 local events = {}
 local normal_lists = {}
 local active_events = {}
+local compiled = {} -- event -> number of normal hooks -> function that calls them
+local uncompiled_calls = {} -- event -> calls without such a function since the last one was made
 local registered = {} -- event -> name -> function, for GetTable
 local object_hooks = {}
 local dispatchers
@@ -122,6 +131,8 @@ local function new_event(name)
 	events[name] = event
 	normal_lists[name] = event[0][1]
 	registered[name] = {}
+	compiled[name] = {}
+	uncompiled_calls[name] = 0
 	event[0][1].lists = event[0]
 	return event
 end
@@ -491,6 +502,40 @@ local function call_wide(event_name, gm, ...)
 	return post_wide(lists, nil, nil, nil, nil, nil, nil, nil, ...)
 end
 
+-- The callback at this index has returned a value
+local function finish(callbacks, index, a, b, c, d, e, f, ...)
+	local lists = callbacks.lists
+	if lists[4] == 0 then return a, b, c, d, e, f end
+	return post_wide(lists, callbacks.nodes[index].name, a, b, c, d, e, f, ...)
+end
+
+-- No callback has returned a value
+local function finish_gamemode(callbacks, event_name, gm, ...)
+	local lists = callbacks.lists
+	local method = gm and gm[event_name]
+	if method then
+		if lists[4] == 0 then return method(gm, ...) end
+		local a, b, c, d, e, f = method(gm, ...)
+		return post_wide(lists, gm, a, b, c, d, e, f, ...)
+	end
+	if lists[4] == 0 then return end
+	return post_wide(lists, nil, nil, nil, nil, nil, nil, nil, ...)
+end
+
+-- It receives the list at each call, so it stays right when hooks are replaced, moved or removed,
+-- and serves again when the event comes back to the same number of hooks.
+local function compile(event_name, length)
+	local source = {"local event_name, finish, finish_gamemode = ... return function(callbacks, gm, ...)"}
+	for i = 1, length do
+		source[#source + 1] = "do local a, b, c, d, e, f = callbacks[" .. i .. "](...) if a ~= nil then return finish(callbacks, " .. i .. ", a, b, c, d, e, f, ...) end end"
+	end
+	source[#source + 1] = "return finish_gamemode(callbacks, event_name, gm, ...) end"
+
+	local chunk = CompileString(concat(source, "\n"), "srlion/hook." .. event_name, false)
+	if not isfunction(chunk) then error(chunk) end
+	return chunk(event_name, finish, finish_gamemode)
+end
+
 function Call(event_name, gm, ...)
     local callbacks = normal_lists[event_name]
     if not callbacks then
@@ -499,13 +544,20 @@ function Call(event_name, gm, ...)
         return
     end
     local length = callbacks[0]
+    if length >= MANY_HOOKS then
+        local func = compiled[event_name][length]
+        if func then return func(callbacks, gm, ...) end
+
+        local calls = uncompiled_calls[event_name] + 1
+        if calls > CALLS_BEFORE_COMPILE then
+            compiled[event_name][length] = compile(event_name, length)
+            calls = 0
+        end
+        uncompiled_calls[event_name] = calls
+    end
     if length > 0 then
         local a, b, c, d, e, f = callbacks[1](...)
-        if a ~= nil then
-            local lists = callbacks.lists
-            if lists[4] == 0 then return a, b, c, d, e, f end
-            return post_wide(lists, callbacks.nodes[1].name, a, b, c, d, e, f, ...)
-        end
+        if a ~= nil then return finish(callbacks, 1, a, b, c, d, e, f, ...) end
         if length > 1 then
             local count = select('#', ...)
             if count <= 8 then
@@ -514,23 +566,11 @@ function Call(event_name, gm, ...)
             end
             for i = 2, length do
                 local a, b, c, d, e, f = callbacks[i](...)
-                if a ~= nil then
-                    local lists = callbacks.lists
-                    if lists[4] == 0 then return a, b, c, d, e, f end
-                    return post_wide(lists, callbacks.nodes[i].name, a, b, c, d, e, f, ...)
-                end
+                if a ~= nil then return finish(callbacks, i, a, b, c, d, e, f, ...) end
             end
         end
     end
-    local lists = callbacks.lists
-    local method = gm and gm[event_name]
-    if method then
-        if lists[4] == 0 then return method(gm, ...) end
-        local a, b, c, d, e, f = method(gm, ...)
-        return post_wide(lists, gm, a, b, c, d, e, f, ...)
-    end
-    if lists[4] == 0 then return end
-    return post_wide(lists, nil, nil, nil, nil, nil, nil, nil, ...)
+    return finish_gamemode(callbacks, event_name, gm, ...)
 end
 
 function ProtectedCall(event_name, gm, ...)
