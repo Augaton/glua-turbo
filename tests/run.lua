@@ -160,8 +160,8 @@ function tests.entity_tables()
 	dofile("1_meta.lua")
 	local owner = newEntity("Player")
 	local weapon, ent = newEntity("Weapon", owner), newEntity("Entity", owner)
-	weapon.field = 1
 	engine_calls.GetTable = 0
+	weapon.field = 1
 	for _ = 1, 5 do equal(weapon.field, 1) end
 	equal(engine_calls.GetTable, 1, "calls to the engine")
 	equal(weapon.Owner, owner) equal(ent.Owner, owner)
@@ -172,6 +172,132 @@ function tests.entity_tables()
 	removeEntity(weapon)
 	equal(weapon.field, nil, "after the removal") equal(NULL.field, nil)
 	equal(rawget(EntityTable, weapon), nil, "cache")
+end
+
+-- Reads and writes of ent.field, with what the game does for each class
+function tests.entity_fields()
+	local names = { "Entity", "Player", "Weapon", "Vehicle", "NPC", "NextBot" }
+	local metas, GetTable, calls, moving
+	local function newFields(realm, isLemni, noNextBot)
+		newGame(realm, nil, isLemni)
+		if noNextBot then debug.getregistry().NextBot = nil end
+		metas, calls, moving = {}, { read = 0, write = 0 }, {}
+		local ENT = FindMetaTable("Entity")
+		GetTable = ENT.GetTable
+		for _, name in ipairs(names) do
+			local meta = FindMetaTable(name)
+			if meta then
+				metas[name] = meta
+				-- Entity, Player and Weapon are read in Lua by the game, the others by the engine
+				local inEngine = name == "Vehicle" or name == "NPC" or name == "NextBot"
+				function meta:__index(key)
+					if inEngine then calls.read = calls.read + 1 end
+					local value = meta[key]
+					if value == nil then value = ENT[key] end
+					if value == nil and GetTable(self) then value = GetTable(self)[key] end
+					if value == nil and key == "Owner" and (name == "Entity" or name == "Weapon") then return ENT.GetOwner(self) end
+					if value == nil and key == "Entity" and inEngine then return self end
+					return value
+				end
+				function meta:__newindex(key, value)
+					calls.write = calls.write + 1
+					local tab = GetTable(self)
+					if not tab then return end
+					tab[key] = value
+					if key == "CalcAbsolutePosition" then moving[self] = isfunction(value) and value or nil end
+				end
+			end
+		end
+	end
+
+	-- Everything that can be seen from the outside, for an entity of each class
+	local function behaviour(realm, load)
+		newFields(realm)
+		load()
+		local log, move = {}, function() end
+		for _, name in ipairs(names) do
+			local owner = newEntity("Player")
+			local ent, known = newEntity(name, owner), nil
+			known = { [ent] = "itself", [owner] = "its owner", [metas.Entity.GetPos] = "GetPos", [move] = "move" }
+			local function see(step, target)
+				target = target or ent
+				local line = { realm, name, step }
+				for _, key in ipairs({ "field", "off", "Owner", "owner", "Entity", "entity", "GetPos", "MetaName", "CalcAbsolutePosition", "RenderOverride", 1 }) do
+					local value = target[key]
+					line[#line + 1] = tostring(key) .. "=" .. (known[value] or tostring(value))
+				end
+				line[#line + 1] = "engine moves it with " .. (known[moving[target]] or "nothing")
+				log[#log + 1] = table.concat(line, " ")
+			end
+			see("new")
+			ent.field, ent.off, ent[1], ent.CalcAbsolutePosition, ent.RenderOverride = "text", false, 12, move, move
+			see("written")
+			ent.Owner, ent.owner, ent.Entity = "mine", "small", "other"
+			see("special names")
+			ent.Owner, ent.owner, ent.Entity, ent.field, ent.CalcAbsolutePosition = nil, nil, nil, nil, nil
+			see("erased")
+			ent:SetTable({ field = "second" })
+			see("after SetTable")
+			ent.off = "in the second"
+			see("written after SetTable")
+			equal(GetTable(ent).off, "in the second", name .. ", table of the engine")
+			removeEntity(ent)
+			ent.field, ent.CalcAbsolutePosition = "too late", move
+			see("removed")
+		end
+		NULL.field = 1
+		log[#log + 1] = "NULL " .. tostring(NULL.field)
+		return log
+	end
+	for _, realm in ipairs({ "server", "client" }) do
+		local game = behaviour(realm, function() end)
+		equal(#game, 43)
+		for title, load in pairs({ once = function() dofile("1_meta.lua") end, twice = function() dofile("1_meta.lua") dofile("1_meta.lua") end }) do
+			for i, line in ipairs(behaviour(realm, load)) do equal(line, game[i], "loaded " .. title) end
+		end
+	end
+
+	-- The engine is asked once for the table, then no more
+	for _, realm in ipairs({ "server", "client" }) do
+		newFields(realm)
+		dofile("1_meta.lua")
+		for _, name in ipairs(names) do
+			local ent = newEntity(name)
+			engine_calls.GetTable, calls.read, calls.write = 0, 0, 0
+			for i = 1, 5 do
+				ent.count = i
+				equal(ent.count, i) equal(ent.missing, nil)
+			end
+			equal(calls.read, 0, name .. ", reads by the engine")
+			equal(calls.write, realm == "server" and 0 or 5, name .. ", writes by the engine")
+			if realm == "server" then equal(engine_calls.GetTable, 1, name .. ", calls of GetTable") end
+		end
+	end
+
+	-- Loaded again: what the first one knew about the entities must not come back
+	newFields("server")
+	dofile("1_meta.lua")
+	local vehicle, npc = newEntity("Vehicle"), newEntity("NPC")
+	vehicle.Owner, npc.field = "old", "old"
+	dofile("1_meta.lua")
+	vehicle:SetTable({})
+	equal(vehicle.Owner, nil, "Owner of the previous table")
+	removeEntity(npc)
+	calls.write = 0
+	npc.field = "too late"
+	equal(calls.write, 1, "removed entity, left to the engine")
+
+	newFields("client", false, true)
+	dofile("1_meta.lua") -- a realm without NextBot
+	equal(newEntity("NPC").field, nil)
+
+	newFields("server", true)
+	local before = {}
+	for name, meta in pairs(metas) do before[name] = { meta.__index, meta.__newindex } end
+	dofile("1_meta.lua")
+	for name, meta in pairs(metas) do
+		equal(meta.__index, before[name][1], name .. " with Lemni SRCDS") equal(meta.__newindex, before[name][2], name .. " with Lemni SRCDS")
+	end
 end
 
 function tests.entity_class()

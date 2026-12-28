@@ -8,8 +8,9 @@ function iscoroutine(val) return type(val) == "thread" end
 do
 	local ENT, PLY = FindMetaTable("Entity"), FindMetaTable("Player")
 	local WEP, VEH = FindMetaTable("Weapon"), FindMetaTable("Vehicle")
+	local NPC, BOT = FindMetaTable("NPC"), FindMetaTable("NextBot")
 
-	for _, meta in ipairs({ WEP, VEH, FindMetaTable("NPC") }) do
+	for _, meta in ipairs({ WEP, VEH, NPC, BOT }) do
 		setmetatable(meta, { __index = ENT })
 	end
 
@@ -104,7 +105,41 @@ do
 	end
 
 	ENT.__index = indexer(ENT)
-	-- These two find the functions of Entity through their own metatable, see above
+	-- Like the ones below, it finds the functions of Entity through its own metatable, see above
 	WEP.__index = indexer(WEP)
-	VEH.__index = indexer(VEH)
+
+	-- The functions of the engine, by metatable: they are not lost if this file is loaded again
+	CEntityIndex, CEntityNewIndex = CEntityIndex or {}, CEntityNewIndex or {}
+
+	-- In the game these are entirely in the engine, which has its own answer for two keys without a field
+	for _, meta in ipairs({ VEH, NPC, BOT }) do
+		CEntityIndex[meta] = CEntityIndex[meta] or meta.__index
+		local CIndex = CEntityIndex[meta]
+
+		function meta:__index(key)
+			local val = meta[key]
+			if val ~= nil then return val end
+			val = (EntityTable[self] or empty)[key]
+			if val == nil and (key == "Owner" or key == "Entity") then return CIndex(self, key) end
+			return val
+		end
+	end
+
+	-- ent.field = value. The engine only has to know about CalcAbsolutePosition, and ignores the entities
+	-- without a table. Only on the server: the client has more of these keys, like RenderOverride.
+	if SERVER then
+		for _, meta in ipairs({ ENT, PLY, WEP, VEH, NPC, BOT }) do
+			CEntityNewIndex[meta] = CEntityNewIndex[meta] or meta.__newindex
+			local CNewIndex = CEntityNewIndex[meta]
+
+			function meta:__newindex(key, value)
+				local tab = EntityTable[self]
+				if tab and key ~= "CalcAbsolutePosition" then
+					tab[key] = value
+				else
+					CNewIndex(self, key, value)
+				end
+			end
+		end
+	end
 end
