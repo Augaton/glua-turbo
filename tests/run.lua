@@ -172,6 +172,21 @@ function tests.entity_tables()
 	removeEntity(weapon)
 	equal(weapon.field, nil, "after the removal") equal(NULL.field, nil)
 	equal(rawget(EntityTable, weapon), nil, "cache")
+
+	-- The engine only deletes an entity at the end of the tick: an addon can still read it after the timers
+	local dying = newEntity("Weapon")
+	dying.field = 3
+	hook.Run("EntityRemoved", dying) flushTimers()
+	equal(dying.field, 3, "removed but still valid")
+	equal(rawget(EntityTable, dying), nil, "a removed entity comes back in the cache")
+	equal(FindMetaTable("Entity").GetTable(nil), nil, "no entity, as in the game")
+
+	newGame("client")
+	dofile("1_meta.lua")
+	ent = newEntity("Entity")
+	ent.field = 4
+	hook.Run("EntityRemoved", ent, true) flushTimers()
+	equal(ent.field, 4) equal(rawget(EntityTable, ent) ~= nil, true, "cache after a full update")
 end
 
 -- Reads and writes of ent.field, with what the game does for each class

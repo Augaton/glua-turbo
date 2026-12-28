@@ -27,11 +27,12 @@ do
 	CEntitySetTable = CEntitySetTable or ENT.SetTable
 	local CGetTable, CSetTable, rawset = CEntityGetTable, CEntitySetTable, rawset
 
+	local removed = setmetatable({}, { __mode = "k" })
 	EntityTable = setmetatable({}, {
 		__mode = "k",
 		__index = function(self, ent)
 			local tab = CGetTable(ent)
-			rawset(self, ent, tab)
+			if tab and not removed[ent] then rawset(self, ent, tab) end
 			return tab
 		end
 	})
@@ -40,8 +41,12 @@ do
 	local classes = setmetatable({}, { __mode = "k" })
 
 	-- Weak keys are not enough, as most entity tables refer to their own entity
-	hook.Add("EntityRemoved", "CleanupEntityTableCache", function(ent)
-		simple(0, function() EntityTable[ent], classes[ent] = nil, nil end)
+	hook.Add("EntityRemoved", "CleanupEntityTableCache", function(ent, fullUpdate)
+		-- A removed entity is valid until the end of the tick, and other addons may still read it: do not keep it again.
+		-- After a full update of the client, the entity comes back.
+		removed[ent] = not fullUpdate or nil
+		EntityTable[ent], classes[ent] = nil, nil
+		if fullUpdate then simple(0, function() EntityTable[ent], classes[ent] = nil, nil end) end
 	end)
 
 	-- The same for Entity.GetClass. Only on the server: the client is not known to have the final class at once.
@@ -55,7 +60,7 @@ do
 			if class then return class end
 
 			class = CGetClass(self)
-			if not changing[self] then classes[self] = class end
+			if not changing[self] and not removed[self] then classes[self] = class end
 			return class
 		end
 
